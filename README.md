@@ -8,12 +8,12 @@ Lichee Pi Zero（V3s，800×480 LCD，内核 5.2.0）+ TF-WiFi-8723BS（SDIO，�
 
 | # | 主题 | 文档 |
 |---|---|---|
-| 01 | MMC1 开启：DTB 改 3 处，LED/按键引脚冲突 | [docs/01-mmc1-dtb.md](docs/01-mmc1-dtb.md) |
-| 02 | RTL8723BS 驱动与固件：从 MMC1 到 wlan0 | [docs/02-rtl8723bs-driver.md](docs/02-rtl8723bs-driver.md) |
-| 03 | WiFi 客户端：iw、wpa_supplicant、连路由器与手机热点 | [docs/03-wifi-client.md](docs/03-wifi-client.md) |
-| 04 | WiFi 热点（AP）：hostapd、驱动 bug 与 pertid 补丁 | [docs/04-wifi-ap.md](docs/04-wifi-ap.md) |
-| 05 | 手机传图做壁纸：AP + DHCP + 上传服务器 | [docs/05-wallpaper-ap.md](docs/05-wallpaper-ap.md) |
-| 06 | 脚本：自启、一键开热点、安全重启 | [docs/06-scripts.md](docs/06-scripts.md) |
+| 01 | MMC1 开启：DTB 改 3 处，LED/按键引脚冲突 | [docs/01-mmc1-dtb.md](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/01-mmc1-dtb.md) |
+| 02 | RTL8723BS 驱动与固件：从 MMC1 到 wlan0 | [docs/02-rtl8723bs-driver.md](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/02-rtl8723bs-driver.md) |
+| 03 | WiFi 客户端：iw、wpa_supplicant、连路由器与手机热点 | [docs/03-wifi-client.md](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/03-wifi-client.md) |
+| 04 | WiFi 热点（AP）：hostapd、驱动 bug 与 pertid 补丁 | [docs/04-wifi-ap.md](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/04-wifi-ap.md) |
+| 05 | 手机传图做壁纸：AP + DHCP + 上传服务器 | [docs/05-wallpaper-ap.md](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/05-wallpaper-ap.md) |
+| 06 | 脚本：自启、一键开热点、安全重启 | [docs/06-scripts.md](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/06-scripts.md) |
 
 ## 快速开始
 
@@ -28,7 +28,7 @@ wpa_cli -i wlan0 status        # wpa_state=COMPLETED
 udhcpc -i wlan0 -n -q -t 3
 ```
 
-热点 + 传壁纸（一键，见 [06](docs/06-scripts.md)）：
+热点 + 传壁纸（一键，见 [06](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/06-scripts.md)）：
 
 ```bash
 sh scripts/start_ap.sh
@@ -68,7 +68,7 @@ patches/        rtl8723bs-pertid.patch（AP 模式驱动 bug 的一行补丁）
 
 未验证 / 待办：
 
-- **打了 pertid 补丁的 `r8723bs.ko` 还没在板上实测过**：AP 模式下 WPA2 握手超时（`deauth reason 15`）、无密码也连不上，根因是驱动 bug（见 [04](docs/04-wifi-ap.md)），补丁已给出，Armbian 上有人说单打这个补丁还不够
+- **打了 pertid 补丁的 `r8723bs.ko` 还没在板上实测过**：AP 模式下 WPA2 握手超时（`deauth reason 15`）、无密码也连不上，根因是驱动 bug（见 [04](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/04-wifi-ap.md)），补丁已给出，Armbian 上有人说单打这个补丁还不够
 - **壁纸屏上显示还没验证**：上传成功后屏幕没变，当时 `lvgl_demo_wallpaper` 还没传到板上，传上去跑起来再看
-- **`r8723bs.ko` 不在仓库里**：它是在 Ubuntu 虚拟机内核树里编的（`LINUX/New_PI_linux_zero_5_2/linux/drivers/staging/rtl8723bs/r8723bs.ko`，683.2KB），见 [02](docs/02-rtl8723bs-driver.md)
+- **`r8723bs.ko` 不在仓库里**：它是在 Ubuntu 虚拟机内核树里编的（`LINUX/New_PI_linux_zero_5_2/linux/drivers/staging/rtl8723bs/r8723bs.ko`，683.2KB），见 [02](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/02-rtl8723bs-driver.md)
 - H3C NX30PRO（SSID `Tenda_540EE0`）始终连不上：`auth` 过、`assoc` 不过，`b+g+n`、`20M`、信道 6、`OFDMA`/`TWT`/`MU-MIMO` 全关、功率改标准都试过无效，判断是 beacon 里还带 Wi-Fi 6 的 HE 信息，老驱动解析不过
