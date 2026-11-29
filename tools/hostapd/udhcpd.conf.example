@@ -1,0 +1,11 @@
+# Minimal BusyBox udhcpd config for the V3s AP
+# Copy to /etc/udhcpd.conf, then run: udhcpd /etc/udhcpd.conf
+# The AP itself is 192.168.10.1 (see README); clients get .20-.100.
+
+start 192.168.10.20
+end 192.168.10.100
+interface wlan0
+opt dns 192.168.10.1 8.8.8.8
+opt subnet 255.255.255.0
+opt router 192.168.10.1
+opt lease 864000

@@ -1,0 +1,53 @@
+#!/bin/sh
+# start_ap.sh - V3s + RTL8723BS: one command to start the AP + DHCP + wallpaper server
+# Usage:  sh start_ap.sh start   (or: start_ap.sh stop)
+# Needs on board: /usr/sbin/hostapd + /etc/hostapd.conf (V3s-AP, 192.168.10.1)
+#                 /usr/sbin/dhcp_server, /usr/bin/wallpaper_server + /www/index.html
+#                 /ko_path/r8723bs.ko + /ko_path/cfg80211.ko, /lib/firmware/rtlwifi/*
+# NOTE: one radio = one job. AP mode and WiFi-client mode cannot run together.
+#       Before using this, disable the client autostart: rename /etc/init.d/S99wifi
+#       to /etc/init.d/wifi.off (NOT S99wifi.off - rcS runs S??* so .off still runs).
+AP_IP=192.168.10.1
+case "$1" in
+  start)
+    echo "[ap] stopping WiFi client (wpa_supplicant) ..."
+    killall wpa_supplicant 2>/dev/null
+    rm -f /var/run/wpa_supplicant/wlan0
+    sleep 1
+    if ! ip link show wlan0 >/dev/null 2>&1; then
+      echo "[ap] loading driver ..."
+      [ -f /ko_path/cfg80211.ko ] && insmod /ko_path/cfg80211.ko 2>/dev/null
+      insmod /ko_path/r8723bs.ko
+      sleep 2
+    fi
+    ip link set wlan0 up
+    ip addr flush dev wlan0 2>/dev/null
+    ip addr add $AP_IP/24 dev wlan0
+    echo "[ap] starting hostapd (V3s-AP) ..."
+    hostapd -B /etc/hostapd.conf
+    sleep 2
+    echo "[ap] starting dhcp_server ..."
+    dhcp_server &
+    sleep 1
+    echo "[ap] starting wallpaper_server :8080 ..."
+    mkdir -p /data /www
+    cd /www && wallpaper_server &
+    sleep 1
+    echo "[ap] done. Phone: join V3s-AP, then open http://192.168.10.1:8080"
+    ip addr show wlan0 | grep "inet "
+    ps | grep -E "hostapd|dhcp_server|wallpaper_server" | grep -v grep
+    ;;
+  stop)
+    echo "[ap] stopping AP ..."
+    killall hostapd dhcp_server wallpaper_server wpa_supplicant 2>/dev/null
+    ip link set wlan0 down 2>/dev/null
+    rmmod r8723bs 2>/dev/null
+    rmmod cfg80211 2>/dev/null
+    echo "[ap] stopped."
+    ;;
+  *)
+    echo "Usage: $0 {start|stop}"
+    exit 1
+    ;;
+esac
+exit 0

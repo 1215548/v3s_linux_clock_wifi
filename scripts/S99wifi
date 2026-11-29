@@ -1,0 +1,36 @@
+#!/bin/sh
+# S99wifi - V3s TF-WiFi-8723BS autostart (corrected 2026-11-29)
+# start: insmod driver, bring up wlan0, connect WPA2, get DHCP
+# stop:  unload driver cleanly, so reboot does not hit the
+#        sunxi-mmc 1c10000 "data error, sending stop command" loop
+# NOTE: rcS runs /etc/init.d/S??* - a name starting with S99 always runs,
+# renaming to S99wifi.off does NOT disable it. To disable, rename to a
+# name not starting with S, e.g. wifi.off, or move it out of /etc/init.d/
+case "$1" in
+  start)
+    [ -f /ko_path/cfg80211.ko ] && insmod /ko_path/cfg80211.ko 2>/dev/null
+    insmod /ko_path/r8723bs.ko
+    sleep 2
+    ip link set wlan0 up
+    if [ -f /etc/wpa_supplicant.conf ]; then
+      wpa_supplicant -B -i wlan0 -c /etc/wpa_supplicant.conf
+      # -n: exit if no lease, -q: quit after lease, -t 3: 3 tries only.
+      # Without these udhcpc retries forever and boot hangs with no prompt.
+      udhcpc -i wlan0 -n -q -t 3
+    else
+      echo "S99wifi: /etc/wpa_supplicant.conf missing, wlan0 up but not connected"
+    fi
+    ;;
+  stop)
+    killall wpa_supplicant 2>/dev/null
+    killall udhcpc 2>/dev/null
+    ip link set wlan0 down 2>/dev/null
+    rmmod r8723bs 2>/dev/null
+    rmmod cfg80211 2>/dev/null
+    ;;
+  *)
+    echo "Usage: $0 {start|stop}"
+    exit 1
+    ;;
+esac
+exit 0

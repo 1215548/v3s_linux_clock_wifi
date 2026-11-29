@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>V3s 壁纸上传</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+         background: #101418; color: #e8eef4; padding: 16px; }
+  h1 { font-size: 20px; margin: 4px 0 2px; }
+  p.sub { color: #8fa3b3; font-size: 13px; margin: 0 0 14px; }
+  .card { background: #1a2129; border: 1px solid #2a3542; border-radius: 12px;
+          padding: 14px; margin-bottom: 14px; }
+  /* 预览框：按 800:480 比例显示，手机上自适应宽度 */
+  #stage { position: relative; width: 100%; aspect-ratio: 800 / 480; background: #000;
+           border-radius: 8px; overflow: hidden; touch-action: none; }
+  #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #stage .hint { position: absolute; inset: 0; display: flex; align-items: center;
+                 justify-content: center; color: #5b6b7a; font-size: 14px;
+                 pointer-events: none; text-align: center; padding: 0 20px; }
+  label.file { display: block; text-align: center; background: #0e7490; color: #fff;
+               padding: 12px; border-radius: 8px; font-size: 16px; cursor: pointer; }
+  input[type=file] { display: none; }
+  .row { display: flex; align-items: center; gap: 10px; margin: 12px 0 4px; }
+  .row span { font-size: 14px; color: #c7d3de; white-space: nowrap; }
+  input[type=range] { flex: 1; }
+  .btns { display: flex; gap: 10px; margin-top: 12px; }
+  button { flex: 1; padding: 12px 0; border: 0; border-radius: 8px; font-size: 16px;
+           cursor: pointer; }
+  #btnCenter { background: #2a3542; color: #e8eef4; }
+  #btnUpload { background: #16a34a; color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
+  #status { font-size: 14px; color: #8fa3b3; min-height: 20px; margin-top: 10px; }
+  #status.ok { color: #4ade80; }
+  #status.err { color: #f87171; }
+  #current { width: 100%; border-radius: 8px; display: none; }
+  .note { font-size: 12px; color: #6b7d8d; line-height: 1.6; }
+</style>
+</head>
+<body>
+<h1>V3s 壁纸上传</h1>
+<p class="sub">800 × 480 · 裁剪在手机浏览器里完成，V3s 只收成品，不解码图片</p>
+
+<div class="card">
+  <label class="file" for="pick">选择图片</label>
+  <input type="file" id="pick" accept="image/*">
+  <div style="height:12px"></div>
+  <div id="stage">
+    <canvas id="cv" width="800" height="480"></canvas>
+    <div class="hint" id="stageHint">先选一张图<br>拖动可移动，滑块可缩放</div>
+  </div>
+  <div class="row"><span>缩放</span>
+    <input type="range" id="zoom" min="100" max="300" value="100">
+    <span id="zoomVal">100%</span>
+  </div>
+  <div class="btns">
+    <button id="btnCenter" type="button">居中</button>
+    <button id="btnUpload" type="button" disabled>上传并设为壁纸</button>
+  </div>
+  <div id="status"></div>
+</div>
+
+<div class="card">
+  <p class="sub" style="margin-bottom:8px">板上当前壁纸</p>
+  <img id="current" alt="当前壁纸">
+  <p class="note" id="currentNote">还没有壁纸，或服务器未运行。</p>
+</div>
+
+<p class="note">原理：JS 在浏览器里把图裁成 800×480，再按 LVGL 的 TRUE_COLOR 32bpp
+（每像素 B,G,R,A 共 4 字节，1,536,000 字节）打包上传。V3s 的 LVGL 程序直接
+读这个文件当图片，不用 PNG/JPG 解码器，也不占 LVGL 那 512KB 的堆。
+（RGB888 在 LVGL 8.3 软件渲染里没有解码分支，会黑屏，所以不用它。）</p>
+
+<script>
+"use strict";
+/* 全部逻辑都在浏览器里跑：解码、裁剪、缩放、打包。
+   V3s 只做两件事：收文件存到 /data/wallpaper.rgb888，LVGL 程序读它显示。 */
+const W = 800, H = 480, RAW_SIZE = W * H * 4;   // LVGL TRUE_COLOR 32bpp: 800*480*4 = 1536000
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const pick = document.getElementById('pick');
+const zoomEl = document.getElementById('zoom');
+const zoomVal = document.getElementById('zoomVal');
+const btnUpload = document.getElementById('btnUpload');
+const btnCenter = document.getElementById('btnCenter');
+const statusEl = document.getElementById('status');
+const stageHint = document.getElementById('stageHint');
+
+let img = null;          // 原图 Image
+let zoom = 1.0;          // 缩放倍数（相对 cover 尺寸）
+let ox = 0, oy = 0;      // 覆盖绘制时左上角偏移（cover 模式下为负值或 0）
+let dragging = false, lastX = 0, lastY = 0;
+
+function setStatus(msg, cls) {
+  statusEl.textContent = msg;
+  statusEl.className = cls || '';
+}
+
+/* cover 尺寸：按比例放大到刚好盖住 800x480 */
+function coverSize() {
+  const s = Math.max(W / img.width, H / img.height) * zoom;
+  return { w: img.width * s, h: img.height * s };
+}
+
+/* 把偏移夹在合法范围：图永远盖满画布，不露黑边 */
+function clampOffset() {
+  const { w, h } = coverSize();
+  ox = Math.min(0, Math.max(W - w, ox));
+  oy = Math.min(0, Math.max(H - h, oy));
+  if (w <= W) ox = (W - w) / 2;
+  if (h <= H) oy = (H - h) / 2;
+}
+
+function draw() {
+  if (!img) return;
+  clampOffset();
+  const { w, h } = coverSize();
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, H);
+  ctx.drawImage(img, ox, oy, w, h);
+}
+
+function centerCrop() {
+  if (!img) return;
+  const { w, h } = coverSize();
+  ox = (W - w) / 2; oy = (H - h) / 2;
+  draw();
+}
+
+pick.addEventListener('change', () => {
+  const f = pick.files[0];
+  if (!f) return;
+  const url = URL.createObjectURL(f);
+  const im = new Image();
+  im.onload = () => {
+    img = im;
+    URL.revokeObjectURL(url);
+    zoom = 1.0; zoomEl.value = 100; zoomVal.textContent = '100%';
+    stageHint.style.display = 'none';
+    centerCrop();
+    btnUpload.disabled = false;
+    setStatus('已加载 ' + f.name + '（' + im.width + '×' + im.height + '），拖动调整位置');
+  };
+  im.onerror = () => setStatus('图片打不开，换一张试试', 'err');
+  im.src = url;
+});
+
+zoomEl.addEventListener('input', () => {
+  if (!img) return;
+  const old = coverSize();
+  zoom = zoomEl.value / 100;
+  zoomVal.textContent = zoomEl.value + '%';
+  /* 以画面中心为锚点缩放，位置不乱跳 */
+  const nx = coverSize();
+  ox = (ox + old.w / 2) * (nx.w / old.w) - nx.w / 2;
+  oy = (oy + old.h / 2) * (nx.h / old.h) - nx.h / 2;
+  draw();
+});
+
+btnCenter.addEventListener('click', centerCrop);
+
+/* 触摸 / 鼠标拖动：stage 的 CSS 尺寸和 canvas 800x480 按比例换算 */
+const stage = document.getElementById('stage');
+function pos(e) {
+  const r = stage.getBoundingClientRect();
+  const t = e.touches ? e.touches[0] : e;
+  return { x: (t.clientX - r.left) * W / r.width, y: (t.clientY - r.top) * H / r.height };
+}
+function startDrag(e) {
+  if (!img) return;
+  dragging = true;
+  const p = pos(e); lastX = p.x; lastY = p.y;
+  e.preventDefault();
+}
+function moveDrag(e) {
+  if (!dragging || !img) return;
+  const p = pos(e);
+  ox += p.x - lastX; oy += p.y - lastY;
+  lastX = p.x; lastY = p.y;
+  draw();
+  e.preventDefault();
+}
+function endDrag() { dragging = false; }
+stage.addEventListener('mousedown', startDrag);
+stage.addEventListener('mousemove', moveDrag);
+stage.addEventListener('mouseup', endDrag);
+stage.addEventListener('mouseleave', endDrag);
+stage.addEventListener('touchstart', startDrag, { passive: false });
+stage.addEventListener('touchmove', moveDrag, { passive: false });
+stage.addEventListener('touchend', endDrag);
+
+/* 上传：canvas 像素 -> RGB888 二进制 + PNG 预览图，一起 POST */
+btnUpload.addEventListener('click', async () => {
+  if (!img) return;
+  btnUpload.disabled = true;
+  setStatus('正在打包上传…');
+  try {
+    const imageData = ctx.getImageData(0, 0, W, H).data;  // RGBA，每像素 4 字节
+    // 打包成 LVGL TRUE_COLOR 32bpp：内存顺序 B,G,R,A（lv_color32_t），A 固定 0xFF。
+    // 注意：不能用 RGB888——LVGL 8.3 的软件渲染没有 RGB888 分支，会显示黑图。
+    const raw = new Uint8Array(RAW_SIZE);
+    for (let i = 0, j = 0; i < imageData.length; i += 4, j += 4) {
+      raw[j] = imageData[i + 2];     // B
+      raw[j + 1] = imageData[i + 1]; // G
+      raw[j + 2] = imageData[i];     // R
+      raw[j + 3] = 0xFF;             // A
+    }
+    const pngBlob = await new Promise(res => cv.toBlob(res, 'image/png'));
+    const fd = new FormData();
+    fd.append('wallpaper', new Blob([raw], { type: 'application/octet-stream' }), 'wallpaper.truecolor');
+    fd.append('preview', pngBlob, 'wallpaper.png');
+    const r = await fetch('/upload', { method: 'POST', body: fd });
+    const text = await r.text();
+    if (!r.ok) throw new Error(text || ('HTTP ' + r.status));
+    setStatus('已设为壁纸，板上 2 秒内自动刷新', 'ok');
+    refreshCurrent();
+  } catch (e) {
+    setStatus('上传失败：' + e.message, 'err');
+  }
+  btnUpload.disabled = false;
+});
+
+async function refreshCurrent() {
+  try {
+    const r = await fetch('/status');
+    if (!r.ok) return;
+    const st = await r.json();
+    const im = document.getElementById('current');
+    const note = document.getElementById('currentNote');
+    if (st.has_wallpaper) {
+      im.src = '/wallpaper.png?t=' + Date.now();
+      im.style.display = 'block';
+      note.textContent = '已上传 ' + st.size + ' 字节，' +
+        new Date(st.mtime * 1000).toLocaleString();
+    }
+  } catch (e) { /* 服务器没跑时静默 */ }
+}
+refreshCurrent();
+</script>
+</body>
+</html>
