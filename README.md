@@ -4,6 +4,8 @@ Lichee Pi Zero（V3s，800×480 LCD，内核 5.2.0）+ TF-WiFi-8723BS（SDIO，�
 
 **分支说明**：`main` 分支只有这一个 README（大纲）。全部文件、代码、二进制和下面的分文档都在 `debug` 分支。
 
+**最新发布 [V0.1](https://github.com/1215548/v3s_linux_clock_wifi/releases/tag/V0.1)**（2026-12-02）：时钟 UI v2.12.1——LVGL 800×480 时钟/菜单应用（环形菜单、网络设置、壁纸设置、AI 对话、天气、益智游戏五子棋+数独、NES 游戏），源码在 `clock_ui/`，交付包在 `releases/v2.12.1/`，技术说明见 [07](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/07-v0.1-clock-ui-technical-notes.md)。
+
 ## 大纲
 
 | # | 主题 | 文档 |
@@ -14,6 +16,7 @@ Lichee Pi Zero（V3s，800×480 LCD，内核 5.2.0）+ TF-WiFi-8723BS（SDIO，�
 | 04 | WiFi 热点（AP）：hostapd、驱动 bug 与 pertid 补丁 | [docs/04-wifi-ap.md](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/04-wifi-ap.md) |
 | 05 | 手机传图做壁纸：AP + DHCP + 上传服务器 | [docs/05-wallpaper-ap.md](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/05-wallpaper-ap.md) |
 | 06 | 脚本：自启、一键开热点、安全重启 | [docs/06-scripts.md](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/06-scripts.md) |
+| 07 | 时钟 UI V0.1：LVGL 移植、益智游戏、测试、上传接口、天气、菜单项、源码说明 | [docs/07-v0.1-clock-ui-technical-notes.md](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/07-v0.1-clock-ui-technical-notes.md) |
 
 ## 快速开始
 
@@ -37,11 +40,19 @@ sh scripts/start_ap.sh
 
 安全重启：`sh scripts/safe_reboot.sh`（先卸驱动再 `reboot`，避开关机 data-error 循环）。
 
+## 时钟 UI（V0.1）
+
+LVGL 8.3 时钟应用，800×480 横屏 + 竖屏（左边缘朝上）：首页时钟、环形菜单（网络设置、壁纸设置、系统说明、NES 游戏、设备详情、时间设置、AI 对话、天气、益智游戏、返回首页）、全局 toast、拼音输入法、和风天气屏、五子棋/数独。技术说明见 [07](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/07-v0.1-clock-ui-technical-notes.md)。
+
+安装：`v3s_clock_ui` → `/usr/bin/`，`wallpaper_server` → `/usr/bin/`，`index.html` → `/www/index.html`，重启应用。交付包在 `releases/v2.12.1/v3s_clock_ui_v2_12_1_oldtc_slim.zip`（sha256 `d67b107f…`）。编译必须用 ARM GNU 8.3 老工具链——新工具链编出的 `pthread_create` 在内核 5.2.0 上闪退（`__clone3` 问题，见 [07 §1](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/07-v0.1-clock-ui-technical-notes.md)）。宿主机测试 1506 PASS（含像素级格线测试）；板上格线验证待确认。
+
 ## 文件布局（debug 分支）
 
 ```
 README.md
-docs/01-mmc1-dtb.md … docs/06-scripts.md
+docs/01-mmc1-dtb.md … docs/07-v0.1-clock-ui-technical-notes.md
+clock_ui/       时钟 UI v2.12.1 源码（LVGL 8.3、src/、test/、web_src/、www/）
+releases/v2.12.1/  V0.1 交付包 v3s_clock_ui_v2_12_1_oldtc_slim.zip
 dtb/            补好的 dtb + 反编译 dts（MMC1 开启）
 drivers/        build_r8723bs.sh（编模块的脚本；.ko 本身不在仓库里，见下）
 firmware/rtlwifi/  rtl8723bs_nic.bin（必需）+ rtl8723bs_wowlan.bin
