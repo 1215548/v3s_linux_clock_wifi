@@ -46,6 +46,28 @@ LVGL 8.3 时钟应用，800×480 横屏 + 竖屏（左边缘朝上）：首页�
 
 安装：`v3s_clock_ui` → `/usr/bin/`，`wallpaper_server` → `/usr/bin/`，`index.html` → `/www/index.html`，重启应用。交付包在 `releases/v2.12.1/v3s_clock_ui_v2_12_1_oldtc_slim.zip`（sha256 `d67b107f…`）。编译必须用 ARM GNU 8.3 老工具链——新工具链编出的 `pthread_create` 在内核 5.2.0 上闪退（`__clone3` 问题，见 [07 §1](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/07-v0.1-clock-ui-technical-notes.md)）。宿主机测试 1506 PASS（含像素级格线测试）；板上格线验证待确认。
 
+## 开机自启
+
+自启有两条路，二选一，不用两个都做：
+
+**方式一：S 文件**——把脚本放进 `/etc/init.d/S99xxx`。inittab 里本来就有一行 `::sysinit:/etc/init.d/rcS`，开机 init 跑 rcS，rcS 再把所有 S 文件按顺序跑一遍。适合要按顺序启动、还要能 stop/restart 管理的程序。
+
+**方式二：inittab 直接写**——加一行 `::once:/路径/程序`，开机就跑一次，不用 S 文件。适合简单、跑起来就不管的程序。`::respawn` 则是程序死了自动再拉起来。
+
+时钟 UI 走方式一，`scripts/S99clockui`（start/stop/restart，日志 `/tmp/clockui.log`）：
+
+```bash
+cp scripts/S99clockui /etc/init.d/S99clockui
+chmod +x /etc/init.d/S99clockui
+```
+
+注意两点：
+
+- **必须停掉 InfoNES 的自启**：它走方式二，`/etc/inittab` 里的 `::once:/usr/create_by_E/start_infones.sh`。init 是先跑完 rcS 再跑 inittab 的 `::once`，不注释这行，InfoNES 会在 UI 之后启动并抢走 fb0。注释掉即可，游戏仍可从 UI 菜单里进。
+- **S99clockui、S99wifi、S99ap 三选一**：UI 开机自己连保存过的 WiFi（会卸了重载驱动再连），留多个会抢网卡。不用的改名成不以 S 开头的名字（如 `wifi.off`）即停用。
+
+命名规则：`S` 开头表示开机启动，数字是执行顺序（`S??*`，两位数，00–99，`S99` 最后）；`K` 开头表示关机时执行（如 `KS99Led`）。没有 `S100`——真起这个名，按字符排序它会排在 `S99` 前面，反而达不到最后执行的目的。
+
 ## 文件布局（debug 分支）
 
 ```
@@ -63,7 +85,7 @@ tools/dhcp_server/  dhcp_server + dhcp_server.c（纯 C，静态）
 tools/wallpaper_server/  wallpaper_server + 源码 + www/index.html（纯 C，不用 Python）
 tools/led_fix/  led.c + led_app（DTB 禁 leds 后的修正版）
 wallpaper/      www/index.html + Python 上传服务器 + LVGL 壁纸程序（源码 + ARM 静态版）
-scripts/        S99wifi、S99ap、start_ap.sh、safe_reboot.sh、check_ap.sh、hostapd-open.conf
+scripts/        S99wifi、S99ap、S99clockui、start_ap.sh、safe_reboot.sh、check_ap.sh、hostapd-open.conf
 patches/        rtl8723bs-pertid.patch（AP 模式驱动 bug 的一行补丁）
 ```
 
