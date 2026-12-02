@@ -1,0 +1,699 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>V3s 壁纸上传</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+         background: #101418; color: #e8eef4; padding: 16px;
+         overflow-x: hidden; /* v2.2: guard -- no horizontal scroll even if a row mis-sizes */ }
+  h1 { font-size: 20px; margin: 4px 0 2px; }
+  p.sub { color: #8fa3b3; font-size: 13px; margin: 0 0 14px; }
+  .card { background: #1a2129; border: 1px solid #2a3542; border-radius: 12px;
+          padding: 14px; margin-bottom: 14px; }
+  /* 预览框：按 800:480 比例显示，手机上自适应宽度 */
+  #stage { position: relative; width: 100%; aspect-ratio: 800 / 480; background: #000;
+           border-radius: 8px; overflow: hidden; touch-action: none; }
+  #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  /* v2.6: 没选图时舞台默认显示板上当前壁纸（变暗），而不是一块大黑空地 */
+  #stageBg { position: absolute; inset: 0; width: 100%; height: 100%;
+             object-fit: cover; opacity: .35; display: none; }
+  #stage .hint { position: absolute; inset: 0; display: flex; align-items: center;
+                 justify-content: center; color: #5b6b7a; font-size: 14px;
+                 pointer-events: none; text-align: center; padding: 0 20px; }
+  label.file { display: block; text-align: center; background: #0e7490; color: #fff;
+               padding: 12px; border-radius: 8px; font-size: 16px; cursor: pointer; }
+  input[type=file] { display: none; }
+  .row { display: flex; align-items: center; gap: 10px; margin: 12px 0 4px;
+         flex-wrap: wrap; /* v2.6: 行内实在放不下时换行，绝不横向溢出
+         （方向行在窄屏上曾把说明文字挤成一字一行的竖条，见 IMG_4445） */ }
+  .row .note { min-width: 0; /* v2.6: flex 子项默认 min-width:auto 会顶住
+         不换行 -- 说明文字必须能缩到剩余宽度里换行 */ }
+  /* v2.2: nowrap used to apply to EVERY span in a row -- the long crop
+   * note ("绿框为 5:3 取景区...") refused to wrap and forced the page
+   * wider than a phone viewport (board screenshot IMG_4444). Now only
+   * the short labels (class lbl) keep nowrap; notes wrap normally. */
+  .row span { font-size: 14px; color: #c7d3de; }
+  .row span.lbl { white-space: nowrap; }
+  input[type=range] { flex: 1; min-width: 0; /* v2.2: flex items default
+           min-width:auto -- a range input would otherwise refuse to
+           shrink below its intrinsic width and push the row over */ }
+  input[type=password] { flex: 1; min-width: 0; background: #101418; color: #e8eef4;
+           border: 1px solid #2a3542; border-radius: 8px; padding: 10px 12px; font-size: 15px; }
+  .btns { display: flex; gap: 10px; margin-top: 12px; }
+  button { flex: 1; padding: 12px 0; border: 0; border-radius: 8px; font-size: 16px;
+           cursor: pointer; }
+  #btnCenter { background: #2a3542; color: #e8eef4; }
+  #btnUpload { background: #16a34a; color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
+  .mini { flex: 0 0 auto; padding: 8px 12px; font-size: 14px; background: #2a3542;
+          color: #e8eef4; }
+  #status { font-size: 14px; color: #8fa3b3; min-height: 20px; margin-top: 10px; }
+  #status.ok { color: #4ade80; }
+  #status.err { color: #f87171; }
+  #current { width: 100%; border-radius: 8px; display: none; }
+  .note { font-size: 12px; color: #6b7d8d; line-height: 1.6; }
+  /* 截图列表 */
+  .shot { border-top: 1px solid #2a3542; padding: 10px 0; }
+  .shot:first-child { border-top: 0; }
+  .shot img { width: 100%; border-radius: 8px; display: block; background: #000; }
+  .shot-meta { display: flex; justify-content: space-between; gap: 8px;
+               font-size: 12px; color: #8fa3b3; margin: 6px 0; word-break: break-all; }
+  .shot-del { flex: none; width: 100%; padding: 8px 0; font-size: 14px;
+              background: #7f1d1d; color: #fecaca; }
+  .shot-head { display: flex; align-items: center; justify-content: space-between;
+               margin-bottom: 8px; }
+  .shot-head .sub { margin: 0; }
+  #btnShotRefresh { flex: none; padding: 6px 14px; font-size: 14px;
+                    background: #2a3542; color: #e8eef4; }
+  /* v2.3: orientation selector -- the active button is highlighted;
+   * it stays in sync with the toast's 横屏/竖屏 dropdown via /status
+   * polling + POST /orient (the board watches ui.conf). */
+  .mini.on { background: #0e7490; color: #fff; }
+</style>
+</head>
+<body>
+<h1>V3s 壁纸上传</h1>
+<p class="sub" id="pageSub">800 × 480 · 旋转、裁剪在手机浏览器里完成，V3s 只收成品，不解码图片</p>
+
+<div class="card">
+  <div class="row"><span class="lbl">屏幕方向</span>
+    <button class="mini on" id="btnOrientH" type="button">横屏 800×480</button>
+    <button class="mini" id="btnOrientV" type="button">竖屏 480×800</button>
+  </div>
+  <!-- v2.6: 说明文字从 flex 行里挪出来单独成行 -- 行内放不下时它会被
+       挤到只有一字宽的竖条（IMG_4445），单独成行就不会再被挤 -->
+  <p class="note">与板上 toast 里的方向选择同步，上传立即生效</p>
+  <label class="file" for="pick">选择图片</label>
+  <input type="file" id="pick" accept="image/*">
+  <div style="height:12px"></div>
+  <div id="stage">
+    <canvas id="cv" width="800" height="480"></canvas>
+    <img id="stageBg" alt="">
+    <div class="hint" id="stageHint">先选一张图<br>拖动图片平移，拖绿框调整裁剪区</div>
+  </div>
+  <div class="row"><span class="lbl">缩放</span>
+    <input type="range" id="zoom" min="25" max="300" value="100">
+    <span id="zoomVal">100%</span>
+  </div>
+  <div class="row"><span class="lbl">旋转</span>
+    <button class="mini" id="btnRotL" type="button" title="逆时针 90°">&#10226; 90°</button>
+    <button class="mini" id="btnRotR" type="button" title="顺时针 90°">90° &#10227;</button>
+    <input type="range" id="rotate" min="0" max="359" value="0">
+    <span id="rotVal">0°</span>
+  </div>
+  <div class="row"><span class="lbl">裁剪</span>
+    <span class="note" id="cropNote" style="flex:1">绿框为 5:3 取景区：拖角缩放裁剪框；框内拖动移动裁剪框，满幅时改为平移图片；缩放 25%–300%</span>
+    <button class="mini" id="btnCropFull" type="button">满幅</button>
+  </div>
+  <div class="btns">
+    <button id="btnCenter" type="button">居中</button>
+    <button id="btnUpload" type="button" disabled>确认裁剪并上传</button>
+  </div>
+  <div id="status"></div>
+</div>
+
+<div class="card">
+  <p class="sub" style="margin-bottom:8px">板上当前壁纸</p>
+  <img id="current" alt="当前壁纸">
+  <p class="note" id="currentNote">还没有壁纸，或服务器未运行。</p>
+</div>
+
+<div class="card">
+  <p class="sub" style="margin-bottom:8px">对话 Key（硅基流动）</p>
+  <div class="row"><span class="lbl">API Key</span>
+    <input type="password" id="apiKey" placeholder="sk-…" autocomplete="off">
+    <button class="mini" id="btnApiKey" type="button">保存</button>
+  </div>
+  <p class="note" id="apiKeyState">正在查询…</p>
+  <p class="note">Key 在 cloud.siliconflow.cn/account/ak 申请；默认模型 Qwen/Qwen2.5-7B-Instruct 免费。
+  保存在板上 /data/chat.conf，对话程序读它联网聊天。热点是开放的，Key 只保存在板上、页面不回显；
+  如果热点给过别人用，建议去硅基流动轮换 Key。</p>
+</div>
+
+<div class="card">
+  <p class="sub" style="margin-bottom:8px">天气 Key（和风天气）</p>
+  <div class="row"><span class="lbl">API Key</span>
+    <input type="password" id="weatherKey" placeholder="和风天气 Key" autocomplete="off">
+    <button class="mini" id="btnWeatherKey" type="button">保存</button>
+  </div>
+  <p class="note" id="weatherKeyState">正在查询…</p>
+  <p class="note">Key 在 dev.qweather.com 控制台申请（免费套餐）；保存在板上 /data/weather.conf，天气程序读它查实时/24小时/7日预报。热点是开放的，Key 只保存在板上、页面不回显；
+  如果热点给过别人用，建议去和风天气轮换 Key。</p>
+</div>
+
+<div class="card">
+  <div class="shot-head">
+    <p class="sub">板上截图（/data/screenshots）</p>
+    <button id="btnShotRefresh" type="button">刷新</button>
+  </div>
+  <div id="shotList"><p class="note">正在加载…</p></div>
+  <p class="note">点缩略图在新标签页看全图。缩略图就是原图 BMP（约 1.15 MB），
+  服务器不做缩小，流量大的时候加载会慢一点。</p>
+</div>
+
+<p class="note">原理：JS 在浏览器里把图旋转、裁成 800×480（横屏）或 480×800（竖屏），再按 LVGL 的 TRUE_COLOR 32bpp
+（每像素 B,G,R,A 共 4 字节，1,536,000 字节）打包上传。V3s 的 LVGL 程序直接
+读这个文件当图片，不用 PNG/JPG 解码器，也不占 LVGL 那 512KB 的堆。
+（RGB888 在 LVGL 8.3 软件渲染里没有解码分支，会黑屏，所以不用它。）</p>
+
+<script>
+"use strict";
+/* 全部逻辑都在浏览器里跑：解码、旋转、裁剪、缩放、打包。
+   V3s 只做两件事：收文件存到 /data/wallpaper.truecolor，LVGL 程序读它显示。
+   v2.3: 方向是变量 -- 横屏 800x480，竖屏 480x800；裁剪比 5:3 / 3:5
+   跟着变，上传 POST /upload?orient=<h|v>，与板上 toast 的方向选择
+   通过 /status + POST /orient 同步（同一份 ui.conf）。 */
+let W = 800, H = 480, RAW_SIZE = W * H * 4;   // LVGL TRUE_COLOR 32bpp: 800*480*4 = 1536000
+let CROP_RATIO = W / H;                        // 裁剪框固定 5:3（横屏）/ 3:5（竖屏），和屏幕一致
+const CROP_MIN_W = 80;                           // 裁剪框最小宽度（画布像素）
+let orientSel = 'h';                             // 当前方向：'h' 横屏，'v' 竖屏
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const stage = document.getElementById('stage');
+const pageSub = document.getElementById('pageSub');
+const cropNote = document.getElementById('cropNote');
+const btnOrientH = document.getElementById('btnOrientH');
+const btnOrientV = document.getElementById('btnOrientV');
+const pick = document.getElementById('pick');
+const zoomEl = document.getElementById('zoom');
+const zoomVal = document.getElementById('zoomVal');
+const rotEl = document.getElementById('rotate');
+const rotVal = document.getElementById('rotVal');
+const btnUpload = document.getElementById('btnUpload');
+const btnCenter = document.getElementById('btnCenter');
+const btnRotL = document.getElementById('btnRotL');
+const btnRotR = document.getElementById('btnRotR');
+const btnCropFull = document.getElementById('btnCropFull');
+const statusEl = document.getElementById('status');
+const stageHint = document.getElementById('stageHint');
+const stageBg = document.getElementById('stageBg');
+const apiKeyEl = document.getElementById('apiKey');
+const btnApiKey = document.getElementById('btnApiKey');
+const apiKeyState = document.getElementById('apiKeyState');
+/* v2.11: 天气 Key（和风天气） */
+const weatherKeyEl = document.getElementById('weatherKey');
+const btnWeatherKey = document.getElementById('btnWeatherKey');
+const weatherKeyState = document.getElementById('weatherKeyState');
+
+let img = null;          // 原图 Image
+let zoom = 1.0;          // 缩放倍数（相对 cover 尺寸）
+let ox = 0, oy = 0;      // 平移偏移（相对居中位置，画布像素）
+let angle = 0;           // 旋转角度，0–359 度，顺时针
+let crop = { x: 0, y: 0, w: W, h: H };  // 取景区（画布坐标），宽高比恒为 5:3（横屏）/ 3:5（竖屏）
+let cropVisible = true;  // v2.4: 裁剪框/锚点是否画在舞台上 -- 上传成功后隐藏，
+                         // 任何一次编辑（拖动/缩放/旋转/换图/切方向）再显示
+
+/* v2.3: 切换方向。画布尺寸、舞台比例、裁剪比、上传目标都跟着变；
+ * 图片/缩放/旋转角度保留，裁剪框重置为满幅（旧框在新尺寸下无意义）。
+ * fromServer=true 时是 /status 轮询发现板上改了方向，只同步界面，
+ * 不再 POST 回去（否则每次轮询都会发一次）；本地点按钮时 POST
+ * /orient，板上 toast 的下拉框通过 ui.conf 同步。 */
+function setOrient(o, fromServer) {
+  o = (o === 'v') ? 'v' : 'h';
+  const changed = (o !== orientSel);
+  /* v2.4: 按钮高亮每次都同步（幂等）；其余只在真正切方向时做 --
+   * /status 每 3 秒轮询都会调这里，旧代码每次都把裁剪框重置为
+   * 满幅，这就是"调好裁剪框、过几秒又变回去"的根因。 */
+  btnOrientH.className = 'mini' + (o === 'h' ? ' on' : '');
+  btnOrientV.className = 'mini' + (o === 'v' ? ' on' : '');
+  if (!changed) return;
+  orientSel = o;
+  W = (o === 'v') ? 480 : 800;
+  H = (o === 'v') ? 800 : 480;
+  CROP_RATIO = W / H;
+  RAW_SIZE = W * H * 4;   // 两种方向都是 1,536,000 字节
+  cv.width = W; cv.height = H;
+  stage.style.aspectRatio = W + ' / ' + H;
+  pageSub.textContent = (o === 'v' ? '480 × 800' : '800 × 480') +
+    ' · 旋转、裁剪在手机浏览器里完成，V3s 只收成品，不解码图片';
+  cropNote.textContent = '绿框为 ' + (o === 'v' ? '3:5' : '5:3') +
+    ' 取景区：拖角缩放裁剪框；框内拖动移动裁剪框，满幅时改为平移图片；缩放 25%–300%';
+  crop = { x: 0, y: 0, w: W, h: H };
+  cropVisible = true;   /* v2.4: 切方向重置了裁剪框，裁剪框重新显示 */
+  if (img) draw();
+  if (changed) refreshCurrent();
+  if (!fromServer) {
+    fetch('/orient', { method: 'POST', body: 'orient=' + o }).catch(() => {});
+  }
+}
+btnOrientH.addEventListener('click', () => setOrient('h'));
+btnOrientV.addEventListener('click', () => setOrient('v'));
+
+function setStatus(msg, cls) {
+  statusEl.textContent = msg;
+  statusEl.className = cls || '';
+}
+
+function normAngle(a) { return ((a % 360) + 360) % 360; }
+
+/* cover 尺寸：按旋转后外接矩形放大到刚好盖住 800x480 */
+function coverSize() {
+  const rad = angle * Math.PI / 180;
+  const c = Math.abs(Math.cos(rad)), s = Math.abs(Math.sin(rad));
+  const bw = img.width * c + img.height * s;
+  const bh = img.width * s + img.height * c;
+  const k = Math.max(W / bw, H / bh) * zoom;
+  return { w: img.width * k, h: img.height * k };
+}
+
+/* 旋转后已绘制区域的外接矩形（画布像素） */
+function drawnBox() {
+  const { w, h } = coverSize();
+  const rad = angle * Math.PI / 180;
+  const c = Math.abs(Math.cos(rad)), s = Math.abs(Math.sin(rad));
+  return { w: w * c + h * s, h: w * s + h * c };
+}
+
+/* 把平移偏移夹在合法范围：图永远盖满画布，不露黑边 */
+function clampOffset() {
+  const b = drawnBox();
+  if (b.w > W) ox = Math.min((b.w - W) / 2, Math.max((W - b.w) / 2, ox));
+  else ox = 0;
+  if (b.h > H) oy = Math.min((b.h - H) / 2, Math.max((H - b.h) / 2, oy));
+  else oy = 0;
+}
+
+function clampCrop() {
+  crop.w = Math.min(W, Math.max(CROP_MIN_W, crop.w));
+  crop.h = crop.w / CROP_RATIO;
+  crop.x = Math.min(W - crop.w, Math.max(0, crop.x));
+  crop.y = Math.min(H - crop.h, Math.max(0, crop.y));
+}
+
+function drawCropOverlay() {
+  if (!img) return;
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(0, 0, W, crop.y);
+  ctx.fillRect(0, crop.y + crop.h, W, H - crop.y - crop.h);
+  ctx.fillRect(0, crop.y, crop.x, crop.h);
+  ctx.fillRect(crop.x + crop.w, crop.y, W - crop.x - crop.w, crop.h);
+  ctx.strokeStyle = '#4ade80';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(crop.x, crop.y, crop.w, crop.h);
+  /* v2.2: four corner handles (was: only NW/SE), 28x28 canvas px
+   * visible (was 12x12 -- about 5 CSS px on a phone, unhittable),
+   * green fill + white outline so they read on bright images too. */
+  const A = 28, AH = A / 2;
+  ctx.fillStyle = '#4ade80';
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 2;
+  const corners = [
+    [crop.x, crop.y], [crop.x + crop.w, crop.y],
+    [crop.x, crop.y + crop.h], [crop.x + crop.w, crop.y + crop.h],
+  ];
+  for (const [cx, cy] of corners) {
+    ctx.fillRect(cx - AH, cy - AH, A, A);
+    ctx.strokeRect(cx - AH, cy - AH, A, A);
+  }
+}
+
+/* v2.4: 只画图片本身（不含裁剪框/锚点）-- 显示画布和上传导出共用。
+ * 之前 draw() 把图片 + 遮罩 + 锚点全画在同一张 cv 上，上传又直接
+ * 从 cv 里抠图，于是锚点被一起打包上传，板上屏幕四角出现锚点
+ * （满幅裁剪时锚点正好在图片四角）。导出必须走这里，绝不能从 cv 抠。 */
+function drawImageOnly(targetCtx) {
+  if (!img) return;
+  clampOffset();
+  clampCrop();
+  const { w, h } = coverSize();
+  targetCtx.fillStyle = '#000';
+  targetCtx.fillRect(0, 0, W, H);
+  targetCtx.save();
+  targetCtx.translate(W / 2 + ox, H / 2 + oy);
+  targetCtx.rotate(angle * Math.PI / 180);
+  targetCtx.drawImage(img, -w / 2, -h / 2, w, h);
+  targetCtx.restore();
+}
+
+function draw() {
+  if (!img) return;
+  drawImageOnly(ctx);
+  if (cropVisible) drawCropOverlay();
+}
+
+function centerCrop() {
+  if (!img) return;
+  ox = 0; oy = 0;
+  cropVisible = true;   /* v2.4: 编辑动作 -- 裁剪框重新显示 */
+  draw();
+}
+
+function resetAll() {
+  zoom = 1.0; zoomEl.value = 100; zoomVal.textContent = '100%';
+  angle = 0; rotEl.value = 0; rotVal.textContent = '0°';
+  ox = 0; oy = 0;
+  crop = { x: 0, y: 0, w: W, h: H };
+  cropVisible = true;   /* v2.4: 新图 -- 裁剪框重新显示 */
+}
+
+pick.addEventListener('change', () => {
+  const f = pick.files[0];
+  if (!f) return;
+  const url = URL.createObjectURL(f);
+  const im = new Image();
+  im.onload = () => {
+    img = im;
+    URL.revokeObjectURL(url);
+    resetAll();
+    stageHint.style.display = 'none';
+    refreshStageBg(false);   /* v2.6: 选了图，舞台背景隐藏 */
+    draw();
+    btnUpload.disabled = false;
+    setStatus('已加载 ' + f.name + '（' + im.width + '×' + im.height + '），拖动调整位置与裁剪区');
+  };
+  im.onerror = () => setStatus('图片打不开，换一张试试', 'err');
+  im.src = url;
+});
+
+zoomEl.addEventListener('input', () => {
+  if (!img) return;
+  zoom = zoomEl.value / 100;
+  zoomVal.textContent = zoomEl.value + '%';
+  cropVisible = true;   /* v2.4: 编辑动作 -- 裁剪框重新显示 */
+  draw();  /* 以画面中心为锚点缩放 */
+});
+
+function setAngle(a) {
+  if (!img) return;
+  angle = normAngle(a);
+  rotEl.value = angle;
+  rotVal.textContent = angle + '°';
+  cropVisible = true;   /* v2.4: 编辑动作 -- 裁剪框重新显示 */
+  draw();
+}
+rotEl.addEventListener('input', () => setAngle(parseInt(rotEl.value, 10)));
+btnRotL.addEventListener('click', () => setAngle(angle - 90));
+btnRotR.addEventListener('click', () => setAngle(angle + 90));
+
+btnCenter.addEventListener('click', centerCrop);
+btnCropFull.addEventListener('click', () => {
+  if (!img) return;
+  crop = { x: 0, y: 0, w: W, h: H };
+  cropVisible = true;   /* v2.4: 编辑动作 -- 裁剪框重新显示 */
+  draw();
+});
+
+/* 拖动：指针事件同时覆盖鼠标和触摸。命中判定（画布坐标）：
+   四角手柄 -> 缩放裁剪框（保持 5:3）；框内 -> 移动裁剪框；
+   框外 -> 平移图片。按下时记录起点与裁剪框快照，移动时按累计位移算。
+   v2.2: 手柄命中半径 16 -> 36 画布像素（手机上约 ±16 CSS px，之前
+   约 ±7 CSS px，手指常 miss 成框内移动/图片平移）；手柄先于框内/
+   框外判定，框外拖动只有在指针不在任何手柄上时才开始平移。 */
+let dragMode = null, lastX = 0, lastY = 0;
+let dragStartX = 0, dragStartY = 0, startCrop = null;
+function pos(e) {
+  const r = stage.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height };
+}
+const ANCHOR_HIT = 36;   /* v2.2: hit slop around a handle centre, canvas px */
+function near(x, y, hx, hy) { return Math.abs(x - hx) <= ANCHOR_HIT && Math.abs(y - hy) <= ANCHOR_HIT; }
+stage.addEventListener('pointerdown', (e) => {
+  if (!img) return;
+  cropVisible = true;   /* v2.4: 编辑动作 -- 裁剪框重新显示（上传成功后曾隐藏） */
+  const p = pos(e);
+  lastX = p.x; lastY = p.y;
+  dragStartX = p.x; dragStartY = p.y;
+  startCrop = { x: crop.x, y: crop.y, w: crop.w, h: crop.h };
+  if (near(p.x, p.y, crop.x, crop.y)) dragMode = 'resize-nw';
+  else if (near(p.x, p.y, crop.x + crop.w, crop.y)) dragMode = 'resize-ne';
+  else if (near(p.x, p.y, crop.x, crop.y + crop.h)) dragMode = 'resize-sw';
+  else if (near(p.x, p.y, crop.x + crop.w, crop.y + crop.h)) dragMode = 'resize-se';
+  else if (p.x >= crop.x && p.x <= crop.x + crop.w &&
+           p.y >= crop.y && p.y <= crop.y + crop.h) {
+    /* v2.12.1: 满幅裁剪时框内拖动没有意义（框移不动，clampCrop 会 clamp 回去），
+     * 改为平移图片——否则选完一张长图后全屏都被裁剪框占着，没有任何地方能拖动图片。 */
+    dragMode = (crop.w >= W && crop.h >= H) ? 'pan' : 'move';
+  }
+  else dragMode = 'pan';
+  stage.setPointerCapture(e.pointerId);
+  e.preventDefault();
+});
+stage.addEventListener('pointermove', (e) => {
+  if (!dragMode || !img) return;
+  const p = pos(e);
+  if (dragMode === 'pan') {
+    ox += p.x - lastX; oy += p.y - lastY;
+  } else if (dragMode === 'move') {
+    crop.x = startCrop.x + (p.x - dragStartX);
+    crop.y = startCrop.y + (p.y - dragStartY);
+  } else if (dragMode === 'resize-se') {
+    crop.w = startCrop.w + (p.x - dragStartX);
+    crop.x = startCrop.x; crop.y = startCrop.y;
+  } else if (dragMode === 'resize-nw') {
+    crop.w = startCrop.w - (p.x - dragStartX);
+    crop.x = startCrop.x + startCrop.w - crop.w;
+    crop.y = startCrop.y + startCrop.h - crop.w / CROP_RATIO;
+  } else if (dragMode === 'resize-ne') {
+    /* 锚定左下角：右移加宽，顶边随宽上移（底边不动） */
+    crop.w = startCrop.w + (p.x - dragStartX);
+    crop.x = startCrop.x;
+    crop.y = startCrop.y + startCrop.h - crop.w / CROP_RATIO;
+  } else if (dragMode === 'resize-sw') {
+    /* 锚定右上角：左移加宽，右缘不动，顶边不动 */
+    crop.w = startCrop.w - (p.x - dragStartX);
+    crop.x = startCrop.x + startCrop.w - crop.w;
+    crop.y = startCrop.y;
+  }
+  lastX = p.x; lastY = p.y;
+  draw();
+  e.preventDefault();
+});
+function endDrag() { dragMode = null; }
+stage.addEventListener('pointerup', endDrag);
+stage.addEventListener('pointercancel', endDrag);
+
+/* 上传：裁剪区 -> 800x480 离屏画布 -> BGRA 打包 + PNG 预览，一起 POST。
+   POST 格式与原来完全一致：wallpaper 字段 = 1,536,000 字节 TRUE_COLOR。 */
+btnUpload.addEventListener('click', async () => {
+  if (!img) return;
+  btnUpload.disabled = true;
+  setStatus('正在打包上传…');
+  try {
+    /* v2.4: 先把图片（不含遮罩/锚点）画到一张干净的临时画布，再从
+     * 它上面抠裁剪区 -- 绝不能从显示画布 cv 抠，cv 上画着裁剪框。 */
+    const tmp = document.createElement('canvas');
+    tmp.width = W; tmp.height = H;
+    drawImageOnly(tmp.getContext('2d'));
+    const off = document.createElement('canvas');
+    off.width = W; off.height = H;
+    const octx = off.getContext('2d');
+    octx.drawImage(tmp, crop.x, crop.y, crop.w, crop.h, 0, 0, W, H);
+    const imageData = octx.getImageData(0, 0, W, H).data;  // RGBA，每像素 4 字节
+    // 打包成 LVGL TRUE_COLOR 32bpp：内存顺序 B,G,R,A（lv_color32_t），A 固定 0xFF。
+    // 注意：不能用 RGB888——LVGL 8.3 的软件渲染没有 RGB888 分支，会显示黑图。
+    const raw = new Uint8Array(RAW_SIZE);
+    for (let i = 0, j = 0; i < imageData.length; i += 4, j += 4) {
+      raw[j] = imageData[i + 2];     // B
+      raw[j + 1] = imageData[i + 1]; // G
+      raw[j + 2] = imageData[i];     // R
+      raw[j + 3] = 0xFF;             // A
+    }
+    const pngBlob = await new Promise(res => off.toBlob(res, 'image/png'));
+    const fd = new FormData();
+    fd.append('wallpaper', new Blob([raw], { type: 'application/octet-stream' }), 'wallpaper.truecolor');
+    fd.append('preview', pngBlob, 'wallpaper.png');
+    /* v2.3: 上传目标跟着方向走（?orient=v -> wallpaper_v.truecolor），
+     * 上传完板上 2 秒内自动采用为当前方向的系统壁纸。 */
+    const r = await fetch('/upload?orient=' + orientSel, { method: 'POST', body: fd });
+    const text = await r.text();
+    if (!r.ok) throw new Error(text || ('HTTP ' + r.status));
+    setStatus('已设为壁纸，板上 2 秒内自动刷新', 'ok');
+    /* v2.4: 上传成功后收起裁剪框/锚点（舞台只留干净的图片）；下一次
+     * 拖动/缩放/旋转会重新显示。 */
+    cropVisible = false;
+    draw();
+    refreshCurrent();
+  } catch (e) {
+    setStatus('上传失败：' + e.message, 'err');
+  }
+  btnUpload.disabled = false;
+});
+
+/* v2.6: 没选图时，舞台默认显示板上当前壁纸（变暗），而不是一块大黑
+ * 空地；选了图以后舞台显示用户选的图，背景隐藏。 */
+function refreshStageBg(hasWallpaper) {
+  if (!img && hasWallpaper) {
+    stageBg.src = '/wallpaper.png?orient=' + orientSel + '&t=' + Date.now();
+    stageBg.style.display = 'block';
+  } else {
+    stageBg.style.display = 'none';
+  }
+}
+
+async function refreshCurrent() {
+  try {
+    const r = await fetch('/status');
+    if (!r.ok) return;
+    const st = await r.json();
+    /* v2.6: Key 保存状态也从 /status 同步（服务器从不回显 Key 本身，
+     * 只给一个 has_apikey 布尔值；老版本服务没有这个字段时不动）。 */
+    if (typeof st.has_apikey === 'boolean')
+      apiKeyState.textContent = st.has_apikey ? '已保存（板上有 Key）' : '未设置';
+    /* v2.11: 天气 Key 保存状态也从 /status 同步（同上，只给布尔值）。 */
+    if (typeof st.has_weatherkey === 'boolean')
+      weatherKeyState.textContent = st.has_weatherkey ? '已保存（板上有 Key）' : '未设置';
+    /* v2.3: 方向也从 /status 同步（板上 toast 改了方向，这里跟着切；
+     * 方向变了时 setOrient 内部已经触发了一次 refreshCurrent（异步），
+     * 外层直接返回，避免同一轮里抓两次 /status 和两遍预览图）。 */
+    if ((st.orient === 'h' || st.orient === 'v') && st.orient !== orientSel) {
+      setOrient(st.orient, true);
+      return;
+    }
+    const im = document.getElementById('current');
+    const note = document.getElementById('currentNote');
+    if (st.has_wallpaper) {
+      im.src = '/wallpaper.png?orient=' + orientSel + '&t=' + Date.now();
+      im.style.display = 'block';
+      note.textContent = (orientSel === 'v' ? '竖屏' : '横屏') + '已上传 ' + st.size + ' 字节，' +
+        new Date(st.mtime * 1000).toLocaleString();
+    } else {
+      /* v2.6: 这个方向没壁纸时说清楚 -- 另一方向有的话提示切过去看 */
+      im.style.display = 'none';
+      note.textContent = (orientSel === 'v' ? '竖屏' : '横屏') + '还没有壁纸' +
+        ((st.has_h || st.has_v) ? '（另一方向有壁纸，切过去看看）' : '，或服务器未运行。');
+    }
+    refreshStageBg(!!st.has_wallpaper);
+  } catch (e) { /* 服务器没跑时静默 */ }
+}
+refreshCurrent();
+
+/* v2.3: 每 ~3 秒轮询 /status，和板上 toast 的方向选择保持同步
+ * （板上改了方向，这里自动跟过去；这里改了方向，POST /orient
+ * 写 ui.conf，板上 200ms 内跟过去）。递归 setTimeout 而不用
+ * setInterval：一次请求卡住不会堆积。 */
+async function pollOrient() {
+  try {
+    const r = await fetch('/status');
+    if (r.ok) {
+      const st = await r.json();
+      if (st.orient === 'h' || st.orient === 'v') setOrient(st.orient, true);
+    }
+  } catch (e) { /* 服务器没跑时静默 */ }
+  setTimeout(pollOrient, 3000);
+}
+setTimeout(pollOrient, 3000);
+
+/* ---- v2.6: 对话 Key ---- */
+/* 保存到板上 /data/chat.conf（对话程序读它联网聊天）。只发 Key 本身，
+ * 服务器从不回显 Key；状态行只显示"已保存/未设置"，输入框保存成功后清空。 */
+btnApiKey.addEventListener('click', async () => {
+  const key = apiKeyEl.value.trim();
+  if (!key) { setStatus('Key 为空，请输入后再保存', 'err'); return; }
+  btnApiKey.disabled = true;
+  try {
+    const r = await fetch('/apikey', { method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'api_key=' + encodeURIComponent(key) });
+    const text = await r.text();
+    if (!r.ok) throw new Error(text || ('HTTP ' + r.status));
+    apiKeyEl.value = '';
+    apiKeyState.textContent = '已保存（板上有 Key）';
+    setStatus('对话 Key 已保存到板上', 'ok');
+  } catch (e) {
+    setStatus('保存失败：' + e.message, 'err');
+  }
+  btnApiKey.disabled = false;
+});
+
+/* ---- v2.11: 天气 Key ---- */
+/* 保存到板上 /data/weather.conf（天气程序读它查预报，每次刷新前重读，
+ * 换 Key 不用重启程序）。只发 Key 本身，服务器从不回显 Key；状态行只
+ * 显示"已保存/未设置"，输入框保存成功后清空。 */
+btnWeatherKey.addEventListener('click', async () => {
+  const key = weatherKeyEl.value.trim();
+  if (!key) { setStatus('Key 为空，请输入后再保存', 'err'); return; }
+  btnWeatherKey.disabled = true;
+  try {
+    const r = await fetch('/weatherkey', { method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'api_key=' + encodeURIComponent(key) });
+    const text = await r.text();
+    if (!r.ok) throw new Error(text || ('HTTP ' + r.status));
+    weatherKeyEl.value = '';
+    weatherKeyState.textContent = '已保存（板上有 Key）';
+    setStatus('天气 Key 已保存到板上', 'ok');
+  } catch (e) {
+    setStatus('保存失败：' + e.message, 'err');
+  }
+  btnWeatherKey.disabled = false;
+});
+
+/* ---- 截图列表 ---- */
+function fmtSize(n) {
+  if (n >= 1024 * 1024) return (n / 1024 / 1024).toFixed(2) + ' MB';
+  if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+  return n + ' B';
+}
+
+async function refreshShots() {
+  const list = document.getElementById('shotList');
+  try {
+    const r = await fetch('/screenshots');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const items = await r.json();
+    list.textContent = '';
+    if (!items.length) {
+      const p = document.createElement('p');
+      p.className = 'note';
+      p.textContent = '还没有截图。';
+      list.appendChild(p);
+      return;
+    }
+    items.forEach((it) => {
+      const box = document.createElement('div');
+      box.className = 'shot';
+      const url = '/screenshot?name=' + encodeURIComponent(it.name);
+      const a = document.createElement('a');
+      a.href = url; a.target = '_blank'; a.rel = 'noopener';
+      const thumb = document.createElement('img');
+      thumb.loading = 'lazy';
+      thumb.src = url;
+      thumb.alt = it.name;
+      a.appendChild(thumb);
+      const meta = document.createElement('div');
+      meta.className = 'shot-meta';
+      const nameEl = document.createElement('span');
+      nameEl.textContent = it.name;
+      const infoEl = document.createElement('span');
+      infoEl.textContent = fmtSize(it.size_bytes) + ' · ' +
+        new Date(it.mtime * 1000).toLocaleString();
+      meta.appendChild(nameEl);
+      meta.appendChild(infoEl);
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'shot-del';
+      del.textContent = '删除';
+      del.addEventListener('click', async () => {
+        if (!confirm('确定删除 ' + it.name + ' 吗？（同名 .ppm 也会一起删）')) return;
+        del.disabled = true;
+        try {
+          const rr = await fetch(url, { method: 'DELETE' });
+          const txt = await rr.text();
+          if (!rr.ok) throw new Error(txt || ('HTTP ' + rr.status));
+          refreshShots();
+        } catch (e) {
+          alert('删除失败：' + e.message);
+          del.disabled = false;
+        }
+      });
+      box.appendChild(a);
+      box.appendChild(meta);
+      box.appendChild(del);
+      list.appendChild(box);
+    });
+  } catch (e) {
+    list.textContent = '';
+    const p = document.createElement('p');
+    p.className = 'note';
+    p.textContent = '截图列表加载失败：' + e.message;
+    list.appendChild(p);
+  }
+}
+document.getElementById('btnShotRefresh').addEventListener('click', refreshShots);
+refreshShots();
+</script>
+</body>
+</html>

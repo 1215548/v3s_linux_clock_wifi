@@ -1,0 +1,17 @@
+#!/bin/sh
+# S99clockui -- V3s 时钟主程序开机自启（板上 /etc/init.d/S99clockui）
+# 注意：不要与 InfoNES 自启同时开，两者抢 /dev/fb0。
+# 禁用：mv /etc/init.d/S99clockui /etc/init.d/clockui.off（不要用 S99clockui.off，rcS 会照跑）
+case "$1" in
+  start)
+    killall InfoNES 2>/dev/null
+    sleep 1
+    /usr/bin/v3s_clock_ui &
+    ;;
+  stop)
+    killall v3s_clock_ui 2>/dev/null
+    ;;
+  *)
+    echo "usage: $0 {start|stop}"
+    ;;
+esac

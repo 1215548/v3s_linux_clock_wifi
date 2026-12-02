@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>V3s 壁纸上传</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+         background: #101418; color: #e8eef4; padding: 16px; }
+  h1 { font-size: 20px; margin: 4px 0 2px; }
+  p.sub { color: #8fa3b3; font-size: 13px; margin: 0 0 14px; }
+  .card { background: #1a2129; border: 1px solid #2a3542; border-radius: 12px;
+          padding: 14px; margin-bottom: 14px; }
+  /* 预览框：按 800:480 比例显示，手机上自适应宽度 */
+  #stage { position: relative; width: 100%; aspect-ratio: 800 / 480; background: #000;
+           border-radius: 8px; overflow: hidden; touch-action: none; }
+  #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #stage .hint { position: absolute; inset: 0; display: flex; align-items: center;
+                 justify-content: center; color: #5b6b7a; font-size: 14px;
+                 pointer-events: none; text-align: center; padding: 0 20px; }
+  label.file { display: block; text-align: center; background: #0e7490; color: #fff;
+               padding: 12px; border-radius: 8px; font-size: 16px; cursor: pointer; }
+  input[type=file] { display: none; }
+  .row { display: flex; align-items: center; gap: 10px; margin: 12px 0 4px; }
+  .row span { font-size: 14px; color: #c7d3de; white-space: nowrap; }
+  input[type=range] { flex: 1; }
+  .btns { display: flex; gap: 10px; margin-top: 12px; }
+  button { flex: 1; padding: 12px 0; border: 0; border-radius: 8px; font-size: 16px;
+           cursor: pointer; }
+  #btnCenter { background: #2a3542; color: #e8eef4; }
+  #btnUpload { background: #16a34a; color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
+  .mini { flex: 0 0 auto; padding: 8px 12px; font-size: 14px; background: #2a3542;
+          color: #e8eef4; }
+  #status { font-size: 14px; color: #8fa3b3; min-height: 20px; margin-top: 10px; }
+  #status.ok { color: #4ade80; }
+  #status.err { color: #f87171; }
+  #current { width: 100%; border-radius: 8px; display: none; }
+  .note { font-size: 12px; color: #6b7d8d; line-height: 1.6; }
+  /* 截图列表 */
+  .shot { border-top: 1px solid #2a3542; padding: 10px 0; }
+  .shot:first-child { border-top: 0; }
+  .shot img { width: 100%; border-radius: 8px; display: block; background: #000; }
+  .shot-meta { display: flex; justify-content: space-between; gap: 8px;
+               font-size: 12px; color: #8fa3b3; margin: 6px 0; word-break: break-all; }
+  .shot-del { flex: none; width: 100%; padding: 8px 0; font-size: 14px;
+              background: #7f1d1d; color: #fecaca; }
+  .shot-head { display: flex; align-items: center; justify-content: space-between;
+               margin-bottom: 8px; }
+  .shot-head .sub { margin: 0; }
+  #btnShotRefresh { flex: none; padding: 6px 14px; font-size: 14px;
+                    background: #2a3542; color: #e8eef4; }
+</style>
+</head>
+<body>
+<h1>V3s 壁纸上传</h1>
+<p class="sub">800 × 480 · 旋转、裁剪在手机浏览器里完成，V3s 只收成品，不解码图片</p>
+
+<div class="card">
+  <label class="file" for="pick">选择图片</label>
+  <input type="file" id="pick" accept="image/*">
+  <div style="height:12px"></div>
+  <div id="stage">
+    <canvas id="cv" width="800" height="480"></canvas>
+    <div class="hint" id="stageHint">先选一张图<br>拖动图片平移，拖绿框调整裁剪区</div>
+  </div>
+  <div class="row"><span>缩放</span>
+    <input type="range" id="zoom" min="100" max="300" value="100">
+    <span id="zoomVal">100%</span>
+  </div>
+  <div class="row"><span>旋转</span>
+    <button class="mini" id="btnRotL" type="button" title="逆时针 90°">&#10226; 90°</button>
+    <button class="mini" id="btnRotR" type="button" title="顺时针 90°">90° &#10227;</button>
+    <input type="range" id="rotate" min="0" max="359" value="0">
+    <span id="rotVal">0°</span>
+  </div>
+  <div class="row"><span>裁剪</span>
+    <span class="note" style="flex:1">绿框为 5:3 取景区：框内拖动移动，拖角缩放；框外拖动平移图片</span>
+    <button class="mini" id="btnCropFull" type="button">满幅</button>
+  </div>
+  <div class="btns">
+    <button id="btnCenter" type="button">居中</button>
+    <button id="btnUpload" type="button" disabled>确认裁剪并上传</button>
+  </div>
+  <div id="status"></div>
+</div>
+
+<div class="card">
+  <p class="sub" style="margin-bottom:8px">板上当前壁纸</p>
+  <img id="current" alt="当前壁纸">
+  <p class="note" id="currentNote">还没有壁纸，或服务器未运行。</p>
+</div>
+
+<div class="card">
+  <div class="shot-head">
+    <p class="sub">板上截图（/data/screenshots）</p>
+    <button id="btnShotRefresh" type="button">刷新</button>
+  </div>
+  <div id="shotList"><p class="note">正在加载…</p></div>
+  <p class="note">点缩略图在新标签页看全图。缩略图就是原图 BMP（约 1.15 MB），
+  服务器不做缩小，流量大的时候加载会慢一点。</p>
+</div>
+
+<p class="note">原理：JS 在浏览器里把图旋转、裁成 800×480，再按 LVGL 的 TRUE_COLOR 32bpp
+（每像素 B,G,R,A 共 4 字节，1,536,000 字节）打包上传。V3s 的 LVGL 程序直接
+读这个文件当图片，不用 PNG/JPG 解码器，也不占 LVGL 那 512KB 的堆。
+（RGB888 在 LVGL 8.3 软件渲染里没有解码分支，会黑屏，所以不用它。）</p>
+
+<script>
+"use strict";
+/* 全部逻辑都在浏览器里跑：解码、旋转、裁剪、缩放、打包。
+   V3s 只做两件事：收文件存到 /data/wallpaper.truecolor，LVGL 程序读它显示。 */
+const W = 800, H = 480, RAW_SIZE = W * H * 4;   // LVGL TRUE_COLOR 32bpp: 800*480*4 = 1536000
+const CROP_RATIO = W / H;                        // 裁剪框固定 5:3，和屏幕一致
+const CROP_MIN_W = 80;                           // 裁剪框最小宽度（画布像素）
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const pick = document.getElementById('pick');
+const zoomEl = document.getElementById('zoom');
+const zoomVal = document.getElementById('zoomVal');
+const rotEl = document.getElementById('rotate');
+const rotVal = document.getElementById('rotVal');
+const btnUpload = document.getElementById('btnUpload');
+const btnCenter = document.getElementById('btnCenter');
+const btnRotL = document.getElementById('btnRotL');
+const btnRotR = document.getElementById('btnRotR');
+const btnCropFull = document.getElementById('btnCropFull');
+const statusEl = document.getElementById('status');
+const stageHint = document.getElementById('stageHint');
+
+let img = null;          // 原图 Image
+let zoom = 1.0;          // 缩放倍数（相对 cover 尺寸）
+let ox = 0, oy = 0;      // 平移偏移（相对居中位置，画布像素）
+let angle = 0;           // 旋转角度，0–359 度，顺时针
+let crop = { x: 0, y: 0, w: W, h: H };  // 取景区（画布坐标），宽高比恒为 5:3
+
+function setStatus(msg, cls) {
+  statusEl.textContent = msg;
+  statusEl.className = cls || '';
+}
+
+function normAngle(a) { return ((a % 360) + 360) % 360; }
+
+/* cover 尺寸：按旋转后外接矩形放大到刚好盖住 800x480 */
+function coverSize() {
+  const rad = angle * Math.PI / 180;
+  const c = Math.abs(Math.cos(rad)), s = Math.abs(Math.sin(rad));
+  const bw = img.width * c + img.height * s;
+  const bh = img.width * s + img.height * c;
+  const k = Math.max(W / bw, H / bh) * zoom;
+  return { w: img.width * k, h: img.height * k };
+}
+
+/* 旋转后已绘制区域的外接矩形（画布像素） */
+function drawnBox() {
+  const { w, h } = coverSize();
+  const rad = angle * Math.PI / 180;
+  const c = Math.abs(Math.cos(rad)), s = Math.abs(Math.sin(rad));
+  return { w: w * c + h * s, h: w * s + h * c };
+}
+
+/* 把平移偏移夹在合法范围：图永远盖满画布，不露黑边 */
+function clampOffset() {
+  const b = drawnBox();
+  if (b.w > W) ox = Math.min((b.w - W) / 2, Math.max((W - b.w) / 2, ox));
+  else ox = 0;
+  if (b.h > H) oy = Math.min((b.h - H) / 2, Math.max((H - b.h) / 2, oy));
+  else oy = 0;
+}
+
+function clampCrop() {
+  crop.w = Math.min(W, Math.max(CROP_MIN_W, crop.w));
+  crop.h = crop.w / CROP_RATIO;
+  crop.x = Math.min(W - crop.w, Math.max(0, crop.x));
+  crop.y = Math.min(H - crop.h, Math.max(0, crop.y));
+}
+
+function drawCropOverlay() {
+  if (!img) return;
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(0, 0, W, crop.y);
+  ctx.fillRect(0, crop.y + crop.h, W, H - crop.y - crop.h);
+  ctx.fillRect(0, crop.y, crop.x, crop.h);
+  ctx.fillRect(crop.x + crop.w, crop.y, W - crop.x - crop.w, crop.h);
+  ctx.strokeStyle = '#4ade80';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(crop.x, crop.y, crop.w, crop.h);
+  /* 两个缩放手柄：左上、右下角 */
+  ctx.fillStyle = '#4ade80';
+  ctx.fillRect(crop.x - 6, crop.y - 6, 12, 12);
+  ctx.fillRect(crop.x + crop.w - 6, crop.y + crop.h - 6, 12, 12);
+}
+
+function draw() {
+  if (!img) return;
+  clampOffset();
+  clampCrop();
+  const { w, h } = coverSize();
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, H);
+  ctx.save();
+  ctx.translate(W / 2 + ox, H / 2 + oy);
+  ctx.rotate(angle * Math.PI / 180);
+  ctx.drawImage(img, -w / 2, -h / 2, w, h);
+  ctx.restore();
+  drawCropOverlay();
+}
+
+function centerCrop() {
+  if (!img) return;
+  ox = 0; oy = 0;
+  draw();
+}
+
+function resetAll() {
+  zoom = 1.0; zoomEl.value = 100; zoomVal.textContent = '100%';
+  angle = 0; rotEl.value = 0; rotVal.textContent = '0°';
+  ox = 0; oy = 0;
+  crop = { x: 0, y: 0, w: W, h: H };
+}
+
+pick.addEventListener('change', () => {
+  const f = pick.files[0];
+  if (!f) return;
+  const url = URL.createObjectURL(f);
+  const im = new Image();
+  im.onload = () => {
+    img = im;
+    URL.revokeObjectURL(url);
+    resetAll();
+    stageHint.style.display = 'none';
+    draw();
+    btnUpload.disabled = false;
+    setStatus('已加载 ' + f.name + '（' + im.width + '×' + im.height + '），拖动调整位置与裁剪区');
+  };
+  im.onerror = () => setStatus('图片打不开，换一张试试', 'err');
+  im.src = url;
+});
+
+zoomEl.addEventListener('input', () => {
+  if (!img) return;
+  zoom = zoomEl.value / 100;
+  zoomVal.textContent = zoomEl.value + '%';
+  draw();  /* 以画面中心为锚点缩放 */
+});
+
+function setAngle(a) {
+  if (!img) return;
+  angle = normAngle(a);
+  rotEl.value = angle;
+  rotVal.textContent = angle + '°';
+  draw();
+}
+rotEl.addEventListener('input', () => setAngle(parseInt(rotEl.value, 10)));
+btnRotL.addEventListener('click', () => setAngle(angle - 90));
+btnRotR.addEventListener('click', () => setAngle(angle + 90));
+
+btnCenter.addEventListener('click', centerCrop);
+btnCropFull.addEventListener('click', () => {
+  if (!img) return;
+  crop = { x: 0, y: 0, w: W, h: H };
+  draw();
+});
+
+/* 拖动：指针事件同时覆盖鼠标和触摸。命中判定（画布坐标）：
+   左上/右下手柄 -> 缩放裁剪框（保持 5:3）；框内 -> 移动裁剪框；
+   框外 -> 平移图片。按下时记录起点与裁剪框快照，移动时按累计位移算。 */
+const stage = document.getElementById('stage');
+let dragMode = null, lastX = 0, lastY = 0;
+let dragStartX = 0, dragStartY = 0, startCrop = null;
+function pos(e) {
+  const r = stage.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height };
+}
+function near(x, y, hx, hy) { return Math.abs(x - hx) <= 16 && Math.abs(y - hy) <= 16; }
+stage.addEventListener('pointerdown', (e) => {
+  if (!img) return;
+  const p = pos(e);
+  lastX = p.x; lastY = p.y;
+  dragStartX = p.x; dragStartY = p.y;
+  startCrop = { x: crop.x, y: crop.y, w: crop.w, h: crop.h };
+  if (near(p.x, p.y, crop.x, crop.y)) dragMode = 'resize-nw';
+  else if (near(p.x, p.y, crop.x + crop.w, crop.y + crop.h)) dragMode = 'resize-se';
+  else if (p.x >= crop.x && p.x <= crop.x + crop.w &&
+           p.y >= crop.y && p.y <= crop.y + crop.h) dragMode = 'move';
+  else dragMode = 'pan';
+  stage.setPointerCapture(e.pointerId);
+  e.preventDefault();
+});
+stage.addEventListener('pointermove', (e) => {
+  if (!dragMode || !img) return;
+  const p = pos(e);
+  if (dragMode === 'pan') {
+    ox += p.x - lastX; oy += p.y - lastY;
+  } else if (dragMode === 'move') {
+    crop.x = startCrop.x + (p.x - dragStartX);
+    crop.y = startCrop.y + (p.y - dragStartY);
+  } else if (dragMode === 'resize-se') {
+    crop.w = startCrop.w + (p.x - dragStartX);
+    crop.x = startCrop.x; crop.y = startCrop.y;
+  } else if (dragMode === 'resize-nw') {
+    crop.w = startCrop.w - (p.x - dragStartX);
+    crop.x = startCrop.x + startCrop.w - crop.w;
+    crop.y = startCrop.y + startCrop.h - crop.w / CROP_RATIO;
+  }
+  lastX = p.x; lastY = p.y;
+  draw();
+  e.preventDefault();
+});
+function endDrag() { dragMode = null; }
+stage.addEventListener('pointerup', endDrag);
+stage.addEventListener('pointercancel', endDrag);
+
+/* 上传：裁剪区 -> 800x480 离屏画布 -> BGRA 打包 + PNG 预览，一起 POST。
+   POST 格式与原来完全一致：wallpaper 字段 = 1,536,000 字节 TRUE_COLOR。 */
+btnUpload.addEventListener('click', async () => {
+  if (!img) return;
+  btnUpload.disabled = true;
+  setStatus('正在打包上传…');
+  try {
+    const off = document.createElement('canvas');
+    off.width = W; off.height = H;
+    const octx = off.getContext('2d');
+    octx.drawImage(cv, crop.x, crop.y, crop.w, crop.h, 0, 0, W, H);
+    const imageData = octx.getImageData(0, 0, W, H).data;  // RGBA，每像素 4 字节
+    // 打包成 LVGL TRUE_COLOR 32bpp：内存顺序 B,G,R,A（lv_color32_t），A 固定 0xFF。
+    // 注意：不能用 RGB888——LVGL 8.3 的软件渲染没有 RGB888 分支，会显示黑图。
+    const raw = new Uint8Array(RAW_SIZE);
+    for (let i = 0, j = 0; i < imageData.length; i += 4, j += 4) {
+      raw[j] = imageData[i + 2];     // B
+      raw[j + 1] = imageData[i + 1]; // G
+      raw[j + 2] = imageData[i];     // R
+      raw[j + 3] = 0xFF;             // A
+    }
+    const pngBlob = await new Promise(res => off.toBlob(res, 'image/png'));
+    const fd = new FormData();
+    fd.append('wallpaper', new Blob([raw], { type: 'application/octet-stream' }), 'wallpaper.truecolor');
+    fd.append('preview', pngBlob, 'wallpaper.png');
+    const r = await fetch('/upload', { method: 'POST', body: fd });
+    const text = await r.text();
+    if (!r.ok) throw new Error(text || ('HTTP ' + r.status));
+    setStatus('已设为壁纸，板上 2 秒内自动刷新', 'ok');
+    refreshCurrent();
+  } catch (e) {
+    setStatus('上传失败：' + e.message, 'err');
+  }
+  btnUpload.disabled = false;
+});
+
+async function refreshCurrent() {
+  try {
+    const r = await fetch('/status');
+    if (!r.ok) return;
+    const st = await r.json();
+    const im = document.getElementById('current');
+    const note = document.getElementById('currentNote');
+    if (st.has_wallpaper) {
+      im.src = '/wallpaper.png?t=' + Date.now();
+      im.style.display = 'block';
+      note.textContent = '已上传 ' + st.size + ' 字节，' +
+        new Date(st.mtime * 1000).toLocaleString();
+    }
+  } catch (e) { /* 服务器没跑时静默 */ }
+}
+refreshCurrent();
+
+/* ---- 截图列表 ---- */
+function fmtSize(n) {
+  if (n >= 1024 * 1024) return (n / 1024 / 1024).toFixed(2) + ' MB';
+  if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+  return n + ' B';
+}
+
+async function refreshShots() {
+  const list = document.getElementById('shotList');
+  try {
+    const r = await fetch('/screenshots');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const items = await r.json();
+    list.textContent = '';
+    if (!items.length) {
+      const p = document.createElement('p');
+      p.className = 'note';
+      p.textContent = '还没有截图。';
+      list.appendChild(p);
+      return;
+    }
+    items.forEach((it) => {
+      const box = document.createElement('div');
+      box.className = 'shot';
+      const url = '/screenshot?name=' + encodeURIComponent(it.name);
+      const a = document.createElement('a');
+      a.href = url; a.target = '_blank'; a.rel = 'noopener';
+      const thumb = document.createElement('img');
+      thumb.loading = 'lazy';
+      thumb.src = url;
+      thumb.alt = it.name;
+      a.appendChild(thumb);
+      const meta = document.createElement('div');
+      meta.className = 'shot-meta';
+      const nameEl = document.createElement('span');
+      nameEl.textContent = it.name;
+      const infoEl = document.createElement('span');
+      infoEl.textContent = fmtSize(it.size_bytes) + ' · ' +
+        new Date(it.mtime * 1000).toLocaleString();
+      meta.appendChild(nameEl);
+      meta.appendChild(infoEl);
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'shot-del';
+      del.textContent = '删除';
+      del.addEventListener('click', async () => {
+        if (!confirm('确定删除 ' + it.name + ' 吗？（同名 .ppm 也会一起删）')) return;
+        del.disabled = true;
+        try {
+          const rr = await fetch(url, { method: 'DELETE' });
+          const txt = await rr.text();
+          if (!rr.ok) throw new Error(txt || ('HTTP ' + rr.status));
+          refreshShots();
+        } catch (e) {
+          alert('删除失败：' + e.message);
+          del.disabled = false;
+        }
+      });
+      box.appendChild(a);
+      box.appendChild(meta);
+      box.appendChild(del);
+      list.appendChild(box);
+    });
+  } catch (e) {
+    list.textContent = '';
+    const p = document.createElement('p');
+    p.className = 'note';
+    p.textContent = '截图列表加载失败：' + e.message;
+    list.appendChild(p);
+  }
+}
+document.getElementById('btnShotRefresh').addEventListener('click', refreshShots);
+refreshShots();
+</script>
+</body>
+</html>
