@@ -1,0 +1,36 @@
+#!/bin/sh
+# S99clockui - 开机自启动 v3s_clock_ui（时钟 UI）
+# 板上只应留一个自启：S99clockui 与 S99wifi / S99ap 三选一，
+# 且 /etc/inittab 里 InfoNES 的 ::once 行必须注释掉（见下）。
+# 原因：BusyBox init 先跑完 rcS（这里），再跑 inittab 的 ::once，
+# 所以这里 kill InfoNES 是杀不到的——InfoNES 会在 UI 之后启动并抢 fb0。
+
+case "$1" in
+  start)
+    echo "Starting v3s_clock_ui..."
+    # 兜底：如果 InfoNES 已经在跑（比如手动起过），先清掉再起 UI
+    killall InfoNES 2>/dev/null
+    sleep 1
+    killall -9 InfoNES 2>/dev/null
+    cd /usr/bin || exit 1
+    # TZ=CST-8：v1.6 起应用内已 setenv，这里再显式设一遍，双保险
+    # 日志进 /tmp/clockui.log，起不来先看它
+    TZ=CST-8 ./v3s_clock_ui >/tmp/clockui.log 2>&1 &
+    ;;
+  stop)
+    echo "Stopping v3s_clock_ui..."
+    killall v3s_clock_ui 2>/dev/null
+    sleep 1
+    killall -9 v3s_clock_ui 2>/dev/null
+    ;;
+  restart)
+    $0 stop
+    sleep 1
+    $0 start
+    ;;
+  *)
+    echo "Usage: $0 {start|stop|restart}"
+    exit 1
+    ;;
+esac
+exit 0
