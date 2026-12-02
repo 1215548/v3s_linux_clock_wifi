@@ -2,7 +2,7 @@
 
 Lichee Pi Zero（V3s，800×480 LCD，内核 5.2.0）+ TF-WiFi-8723BS（SDIO，插 Dock 的 MMC1 槽）。2026-11-29/30 一晚上做的事：先让 MMC1 认到这张 SDIO 卡，装驱动和固件出 `wlan0`，用从源码编的 `wpa_supplicant` 连上 iPhone 热点和 ChinaNet（H3C NX30PRO 连不上，见下），再用从源码编的 `hostapd` 开热点 `V3s-AP`，配上纯 C 的 DHCP 服务器和壁纸上传服务器，手机连热点、打开 `http://192.168.10.1:8080` 传图，屏上 2 秒内换壁纸。
 
-**分支说明**：`main` 分支只有这一个 README（大纲）。全部文件、代码、二进制和下面的分文档都在 `debug` 分支。
+**分支说明**：`main` 分支只有这一个 README（大纲）和 `scripts/S99clockui`。其余全部文件、代码、二进制和下面的分文档都在 `debug` 分支。
 
 **最新发布 [V0.1](https://github.com/1215548/v3s_linux_clock_wifi/releases/tag/V0.1)**（2026-12-02）：时钟 UI v2.12.1——LVGL 800×480 时钟/菜单应用（环形菜单、网络设置、壁纸设置、AI 对话、天气、益智游戏五子棋+数独、NES 游戏），源码在 `clock_ui/`，交付包在 `releases/v2.12.1/`，技术说明见 [07](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/07-v0.1-clock-ui-technical-notes.md)。
 
