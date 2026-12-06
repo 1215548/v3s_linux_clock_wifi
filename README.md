@@ -4,7 +4,7 @@ Lichee Pi Zero（V3s，800×480 LCD，内核 5.2.0）+ TF-WiFi-8723BS（SDIO，�
 
 **分支说明**：`main` 分支只有这一个 README（大纲）和 `scripts/S99clockui`。其余全部文件、代码、二进制和下面的分文档都在 `debug` 分支。
 
-**最新发布 [V0.1](https://github.com/1215548/v3s_linux_clock_wifi/releases/tag/V0.1)**（2026-12-02）：时钟 UI v2.12.1——LVGL 800×480 时钟/菜单应用（环形菜单、网络设置、壁纸设置、AI 对话、天气、益智游戏五子棋+数独、NES 游戏），源码在 `clock_ui/`，交付包在 `releases/v2.12.1/`，技术说明见 [07](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/07-v0.1-clock-ui-technical-notes.md)。
+**最新发布 [V0.2](https://github.com/1215548/v3s_linux_clock_wifi/releases/tag/V0.2)**（2026-12-06）：时钟 UI v2.14——v2.13：STA 连上 WiFi 后也起网页上传服务、壁纸屏 IP 提示行；v2.14：壁纸网络自动更新改为后台触发（不用进壁纸设置页，按间隔自动换）。源码在 `clock_ui/`，交付包在 `releases/v2.14/`，技术说明见 [08](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/08-v0.2-clock-ui-technical-notes.md)（[07](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/07-v0.1-clock-ui-technical-notes.md) 为 V0.1 底本）。
 
 ## 大纲
 
@@ -17,6 +17,7 @@ Lichee Pi Zero（V3s，800×480 LCD，内核 5.2.0）+ TF-WiFi-8723BS（SDIO，�
 | 05 | 手机传图做壁纸：AP + DHCP + 上传服务器 | [docs/05-wallpaper-ap.md](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/05-wallpaper-ap.md) |
 | 06 | 脚本：自启、一键开热点、安全重启 | [docs/06-scripts.md](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/06-scripts.md) |
 | 07 | 时钟 UI V0.1：LVGL 移植、益智游戏、测试、上传接口、天气、菜单项、源码说明 | [docs/07-v0.1-clock-ui-technical-notes.md](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/07-v0.1-clock-ui-technical-notes.md) |
+| 08 | 时钟 UI V0.2：STA 上传、IP 提示行、壁纸后台自动更新 | [docs/08-v0.2-clock-ui-technical-notes.md](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/08-v0.2-clock-ui-technical-notes.md) |
 
 ## 快速开始
 
@@ -46,6 +47,12 @@ LVGL 8.3 时钟应用，800×480 横屏 + 竖屏（左边缘朝上）：首页�
 
 安装：`v3s_clock_ui` → `/usr/bin/`，`wallpaper_server` → `/usr/bin/`，`index.html` → `/www/index.html`，重启应用。交付包在 `releases/v2.12.1/v3s_clock_ui_v2_12_1_oldtc_slim.zip`（sha256 `d67b107f…`）。编译必须用 ARM GNU 8.3 老工具链——新工具链编出的 `pthread_create` 在内核 5.2.0 上闪退（`__clone3` 问题，见 [07 §1](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/07-v0.1-clock-ui-technical-notes.md)）。宿主机测试 1506 PASS（含像素级格线测试）；板上格线验证待确认。
 
+## 时钟 UI（V0.2）
+
+v2.13 + v2.14（2026-12-03/06）。v2.13：STA 连上 WiFi 后自动起 `wallpaper_server`（手机连同一热点、打开 V3s 的 STA IP:8080 就能传壁纸，2026-12-03 板测可用），壁纸设置屏加 IP 提示行（有 IP 显示地址和上传链接，无 IP 显示“未联网，无 IP”）。v2.14：壁纸网络自动更新改为后台触发——来源=网络、间隔=5 分钟时，不用进壁纸设置页，每 5 分钟自动下载一张随机壁纸并设为系统壁纸（v2.13 的 bug：判断写在壁纸页分支里，首页时根本不执行）。技术说明见 [08](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/08-v0.2-clock-ui-technical-notes.md)。
+
+安装：只换 `v3s_clock_ui` → `/usr/bin/`，重启应用。交付包在 `releases/v2.14/v3s_clock_ui_v2_14_oldtc_slim.zip`（sha256 `4bf43ae3…f79f`；v2.13 的包一并入库在 `releases/v2.13/`）。编译必须用 ARM GNU 8.3 老工具链（`__clone3` 问题，见 [07 §1](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/07-v0.1-clock-ui-technical-notes.md)）。宿主机测试 1567 PASS，0 FAIL；v2.14 板测待确认。注意：本版 `APP_VERSION` 仍为 `v2.13`（设备详情屏显示的版本号），见 [08 附录 A](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/08-v0.2-clock-ui-technical-notes.md)。
+
 ## 开机自启
 
 自启有两条路，二选一，不用两个都做：
@@ -72,9 +79,11 @@ chmod +x /etc/init.d/S99clockui
 
 ```
 README.md
-docs/01-mmc1-dtb.md … docs/07-v0.1-clock-ui-technical-notes.md
-clock_ui/       时钟 UI v2.12.1 源码（LVGL 8.3、src/、test/、web_src/、www/）
+docs/01-mmc1-dtb.md … docs/08-v0.2-clock-ui-technical-notes.md
+clock_ui/       时钟 UI v2.14 源码（LVGL 8.3、src/、test/、web_src/、www/）
 releases/v2.12.1/  V0.1 交付包 v3s_clock_ui_v2_12_1_oldtc_slim.zip
+releases/v2.13/  V0.2 一并入库的 v2.13 交付包 v3s_clock_ui_v2_13_oldtc_slim.zip
+releases/v2.14/  V0.2 交付包 v3s_clock_ui_v2_14_oldtc_slim.zip
 dtb/            补好的 dtb + 反编译 dts（MMC1 开启）
 drivers/        build_r8723bs.sh（编模块的脚本；.ko 本身不在仓库里，见下）
 firmware/rtlwifi/  rtl8723bs_nic.bin（必需）+ rtl8723bs_wowlan.bin
