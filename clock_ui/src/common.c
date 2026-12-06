@@ -46,6 +46,7 @@ lv_obj_t *g_time_label, *g_date_label, *g_time_bg;
 lv_obj_t *g_time_scrim = NULL, *g_time_label_shadow = NULL, *g_date_label_shadow = NULL;
 lv_obj_t *g_net_list, *g_net_status, *g_pass_ta, *g_pass_kb, *g_pass_ssid_label;
 lv_obj_t *g_wp_status, *g_wp_list, *g_wp_preview, *g_wp_src_label;
+lv_obj_t *g_wp_ip_label = NULL;   /* v2.13: wallpaper screen IP hint line */
 lv_obj_t *g_dev_text;
 lv_obj_t *g_ntp_label;
 lv_obj_t *g_roll_h, *g_roll_mi;

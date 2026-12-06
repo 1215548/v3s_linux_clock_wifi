@@ -67,6 +67,13 @@ void mode_sm_clear_fail(void);
  * Never a bare "正忙，请稍等". */
 void mode_sm_status(char *buf, size_t n);
 
+/* v2.13: STA-mode upload service -- start wallpaper_server (same command
+ * the AP switch uses) if it is not already running. Returns 1 if the
+ * server is running afterwards, 0 if the start failed. Called once on
+ * the g_wifi_ok 0->1 transition in ui_poll; the AP flow is untouched
+ * (entering AP still kills + restarts it, leaving AP still kills it). */
+int mode_sm_ensure_wallpaper_server(void);
+
 /* Test injection (host tests replace these; production never calls them). */
 void mode_sm_set_shell(int (*fn)(const char *cmd));
 void mode_sm_set_probe(int (*fn)(char *state, size_t nstate, char *ssid, size_t nssid, int *has_ip));

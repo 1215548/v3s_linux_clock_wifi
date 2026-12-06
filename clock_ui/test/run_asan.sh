@@ -56,6 +56,16 @@
 # 0->1 transition, one-at-a-time guard, warm-up NTP wait on an unset
 # clock, 10 s timeout, sane-clock fast path, manual button; fake curl
 # on PATH + fake_time.so for the clock, fake /data).
+# v2.13: also runs test_sta_upload (STA-mode web upload: server start
+# on the 0->1 transition only, no repeat, start-failure log, restart
+# after the AP-exit kill; wallpaper-screen IP hint line: no-IP text,
+# STA URL, ui_poll tick refresh, no-overlap geometry; fake shell via
+# mode_sm_set_shell + fake getifaddrs, fake /data).
+# v2.14: also runs test_wp_auto (wallpaper network auto-update now
+# fires on EVERY tick regardless of screen: due+online on scr_time
+# triggers, within-interval / offline / source=local / interval=off do
+# not, offline pushes the timer to now, due on scr_wp still triggers;
+# fake wpa_cli/ip/curl via a state file + fake shell, fake /data).
 # v2.4: test_toast_screens now expects the MOVED back button (a swipe
 # starting on it must NOT open the toast; taps use the bottom-right
 # centre 727,454), test_topbar expects the button at (662,434), and
@@ -189,6 +199,9 @@ bash test/test_dhcp_server.sh 2>&1 | grep -E "^(PASS|FAIL|DHCP SERVER|---)"
 echo "--- v2.0.4 web-upload auto-adopt test (test_wp_adopt.c, fake /data) ---"
 gcc -O1 -g -I. -Isrc $CURL_INC test/test_wp_adopt.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_wp_adopt 2>/dev/null
 unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && /tmp/test_wp_adopt' 2>/dev/null | grep -v "glyph dsc"
+echo "--- v2.14 wallpaper network auto-update test (test_wp_auto.c, fake /data) ---"
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_wp_auto.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_wp_auto 2>/dev/null
+unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && /tmp/test_wp_auto' 2>/dev/null | grep -v "glyph dsc"
 echo "--- v2.0.5 wallpaper preview scaling test (test_wp_preview.c, fake /data) ---"
 gcc -O1 -g -I. -Isrc $CURL_INC test/test_wp_preview.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_wp_preview 2>/dev/null
 unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && mkdir -p /data/wallpaper && python3 -c "from PIL import Image; Image.new(\"RGB\", (800, 480), (200, 30, 40)).save(\"/data/wallpaper/gen.jpg\")" && /tmp/test_wp_preview' 2>/dev/null | grep -v "glyph dsc"
@@ -240,6 +253,9 @@ unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && /tmp/test_bac
 echo "--- v2.5 NTP auto-sync on connect test (test_ntp_on_connect.c + fake_time.so, fake /data) ---"
 gcc -O1 -g -I. -Isrc $CURL_INC test/test_ntp_on_connect.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_ntp_on_connect 2>/dev/null
 unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && TZ=UTC FAKE_TIME_EPOCH=1000000000 LD_PRELOAD=/tmp/fake_time.so /tmp/test_ntp_on_connect' 2>/dev/null | grep -v "glyph dsc"
+echo "--- v2.13 STA upload + IP hint test (test_sta_upload.c, fake shell + fake getifaddrs, fake /data) ---"
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_sta_upload.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_sta_upload 2>/dev/null
+unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && TZ=UTC FAKE_TIME_EPOCH=1796126400 LD_PRELOAD=/tmp/fake_time.so /tmp/test_sta_upload' 2>/dev/null | grep -v "glyph dsc"
 echo "--- v2.6 menu centre-disk font test (test_font_menu.c) ---"
 gcc -O1 -g -I. -Isrc $CURL_INC test/test_font_menu.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_font_menu 2>/dev/null
 unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && /tmp/test_font_menu' 2>/dev/null | grep -v "glyph dsc"

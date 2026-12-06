@@ -411,6 +411,24 @@ static int ms_proc_alive(const char *name)
     return ms_shell_fn(cmd) == 0;
 }
 
+/* v2.13: STA-mode upload service. Called once on the g_wifi_ok 0->1
+ * transition (ui_poll_cb): if wallpaper_server is not already running,
+ * start it with the exact command the AP switch uses (step 3 above),
+ * then verify it is alive. Uses ms_shell_fn / ms_proc_alive, so host
+ * tests can inject the fake shell via mode_sm_set_shell. The AP flow
+ * is untouched: entering AP still kills + restarts the server, leaving
+ * AP still kills it, and the next 0->1 transition restarts it here. */
+int mode_sm_ensure_wallpaper_server(void)
+{
+    if (ms_proc_alive("wallpaper_server")) return 1;
+    ms_shell_fn("mkdir -p /data /www; wallpaper_server --root /www --port 8080 & sleep 1");
+    int alive = ms_proc_alive("wallpaper_server");
+    char b[128];
+    snprintf(b, sizeof(b), "sta: wallpaper_server started, alive=%d", alive);
+    log_add(b);
+    return alive;
+}
+
 /* Terminal path: every exit goes through here (or ms_finish_ok) so
  * g_worker_busy can never be left set by a dead switch. */
 static void ms_finish_fail(const char *reason)

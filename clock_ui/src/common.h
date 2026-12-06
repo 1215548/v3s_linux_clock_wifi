@@ -38,7 +38,7 @@ extern lv_font_t lv_font_gb2312_28;  /* 28px, only the chars used by this UI (43
 /* v2.0.3: single source of truth for the app version. main.c prints it
  * at startup, the 设备详情 screen shows it ("程序版本：v2.0.5"), so
  * every future build shows its own version with no extra per-build step. */
-#define APP_VERSION "v2.12.1"
+#define APP_VERSION "v2.13"
 /* v2.3: orientation (home screen only; menu + sub-screens stay
  * landscape). g_orient_portrait: 0 = landscape (as before), 1 =
  * portrait. Persisted in ui.conf as orient=0/1 (ui_toast.c).
@@ -234,6 +234,7 @@ extern lv_obj_t *g_time_scrim, *g_time_label_shadow, *g_date_label_shadow;
 extern lv_obj_t *g_net_list, *g_net_status, *g_pass_ta, *g_pass_kb, *g_pass_ssid_label;
 extern lv_obj_t *g_net_sel_btn;   /* v1.9: selected scan row (blue), cleared on rescan */
 extern lv_obj_t *g_wp_status, *g_wp_list, *g_wp_preview, *g_wp_src_label;
+extern lv_obj_t *g_wp_ip_label;   /* v2.13: wallpaper screen IP hint line */
 extern lv_obj_t *g_dev_text;
 extern lv_obj_t *g_ntp_label;
 extern lv_obj_t *g_roll_h, *g_roll_mi;   /* v2.1: date is an lv_calendar now (ui_clock.c); only hour/minute rollers remain */
@@ -336,6 +337,7 @@ void clock_refresh_from_system(void);
 /* screen builders (one per file in src/ui_*.c) */
 void wp_sync_switch_ui(void);   /* v2.0.1: grey/ungrey wp buttons while switching */
 void wp_list_refresh(void);     /* v2.0.6: rebuild the local (F) file list */
+void wp_ip_label_refresh(void); /* v2.13: refresh the IP hint line on scr_wp */
 void net_sync_switch_ui(void);  /* v2.0.1: grey/ungrey net buttons while switching */
 void build_boot(void);
 void build_conn(void);

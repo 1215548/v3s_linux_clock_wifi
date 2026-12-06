@@ -100,6 +100,27 @@ void wp_sync_switch_ui(void)
     }
 }
 
+/* v2.13: refresh the IP hint line -- live wlan0 IPv4 (STA or AP) +
+ * upload URL, or "未联网，无 IP" when there is none. The text is only
+ * written when it changed (same v2.0.3 rationale as the status label:
+ * every lv_label_set_text invalidates unconditionally). Two lines on
+ * purpose: the full URL would split mid-address if it wrapped at the
+ * 360px list width, so the IP and the URL get their own line. */
+void wp_ip_label_refresh(void)
+{
+    if (!g_wp_ip_label) return;
+    char ip[64];
+    char b[256];
+    if (wp_ap_url(ip, sizeof(ip)))
+        snprintf(b, sizeof(b), "本机 IP：%s\n访问 http://%s:8080 上传壁纸", ip, ip);
+    else
+        snprintf(b, sizeof(b), "未联网，无 IP");
+    static char last[256] = "";
+    if (strcmp(b, last) == 0) return;
+    snprintf(last, sizeof(last), "%s", b);
+    lv_label_set_text(g_wp_ip_label, b);
+}
+
 /* v2.0.1: write the live mode string into the status label. Called by
  * the button callbacks right after starting/refusing a switch; ui_poll_cb
  * rewrites it every tick while switching or in AP mode, so the label can
@@ -110,6 +131,7 @@ static void wp_show_mode(void)
     char ms[192];
     mode_sm_status(ms, sizeof(ms));
     lv_label_set_text(g_wp_status, ms);
+    wp_ip_label_refresh();   /* v2.13: a mode switch changes the IP at once */
 }
 
 static void wp_dropdown_font(lv_obj_t *dd)
@@ -428,9 +450,19 @@ void build_wp(void)
     lv_label_set_long_mode(g_wp_status, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(g_wp_status, 760);
 
+    /* v2.13: IP hint line between the status line and the list. Two
+     * lines (IP, then the upload URL), 360 wide like the list so it
+     * never reaches the preview box at x=420. The list moves down to
+     * (20,268) 360x146 so status / IP / list never overlap even when
+     * the status wraps to two lines (status bottom 224 = IP top). */
+    g_wp_ip_label = mk_label(scr_wp, "", FONT_CJK, 0x00ff88, LV_ALIGN_TOP_LEFT, 20, 224);
+    lv_label_set_long_mode(g_wp_ip_label, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(g_wp_ip_label, 360);
+    wp_ip_label_refresh();
+
     g_wp_list = lv_list_create(scr_wp);
-    lv_obj_set_size(g_wp_list, 360, 190);
-    lv_obj_align(g_wp_list, LV_ALIGN_TOP_LEFT, 20, 224);
+    lv_obj_set_size(g_wp_list, 360, 146);
+    lv_obj_align(g_wp_list, LV_ALIGN_TOP_LEFT, 20, 268);
     /* fill the local list: F members only (see wp_list_refresh) */
     wp_list_refresh();
     g_wp_preview = lv_img_create(scr_wp);

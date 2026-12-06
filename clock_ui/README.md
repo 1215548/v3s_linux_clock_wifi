@@ -1,6 +1,78 @@
-# V3s 时钟主程序 v2.12.1（老工具链版）
+# V3s 时钟主程序 v2.14（老工具链版）
 
-v2.12 的全部内容 + **本版修复（见“v2.12.1 修复”一节）**：益智游戏的格线缺失（五子棋 15×15 格线、数独细格线 + 粗 3×3 宫线在板上全都没画出来）。其它文件不动，`src/mode_sm.c` / `src/wifi.c` / `src/net.c` / `src/wallpaper.c` / `src/chat.c` / `src/weather.c` 与 v2.12 的 md5 完全一致；server/index/预置图与 v2.12 一字不差。
+v2.13 的全部内容 + **本版新增（见“v2.14 新增”一节）**：壁纸网络自动更新改为后台触发——不用进壁纸设置页，按设定间隔在后台自动下载并设为系统壁纸。其它文件不动，`src/wifi.c` / `src/net.c` / `src/wallpaper.c` / `src/chat.c` / `src/weather.c` 与 v2.13 的 md5 完全一致；server/index/预置图与 v2.13 一字不差（server 是 `web_src/` 源码重编的正确版，sha256 `c1434757…0a12b9`）。
+
+## v2.14 新增（壁纸网络自动更新后台触发，2026-12-06）
+
+### 1. 板上现象（用户 2026-12-06，v2.13）
+
+网络已连、来源=网络、间隔=5 分钟，壁纸不会在后台自动换；只有手动进壁纸设置页，才会下载一张并设为系统壁纸。
+
+### 2. 根因
+
+`src/ui_poll.c` 的 `ui_poll_cb` 里，自动更新判断（`g_wp_source_net && g_wp_auto_min > 0 && !busy`，`now - g_wp_auto_last >= 间隔`，到时 `run_thread(random_wallpaper_thread)`）包在 `if (lv_scr_act() == scr_wp)` 分支里。`ui_poll_cb` 按当前界面分发，每个分支末尾 `return`，所以只有壁纸设置页是当前屏时才执行这段；首页 `scr_time` 或别的屏时根本不走。`g_wp_auto_last` 开机时在 `build_wp()` 里记一次，之后只在改间隔、切来源、触发下载时刷新，所以开机 5 分钟后一进设置页判断立刻成立、马上下载——看起来就是“进了才动”。同类老问题：网页上传自动采用（v2.0.4）、工作线程交接（v2.3）、天气自动刷新（v2.11）都已挪到每 tick 都跑的公共段；壁纸自动更新是剩下的唯一一个还困在界面分支里的。
+
+### 3. 改动（只动 `src/ui_poll.c` + 测试）
+
+把判断从 `scr_wp` 分支里挪出来，放到 `ui_poll_cb` 每 tick 都跑的公共段，紧挨 `if (wx_auto_due()) wx_refresh_async();` 之后、屏幕分发之前。守卫一个不减：来源=网络 + 间隔已设 + worker 空闲（`busy` 在新位置自己从 `g_lock` 下读一份 `g_worker_busy`）+ WiFi 通（先读缓存的 `g_wifi_ok`，为 0 再探一次 `wifi_live_connected()`；离线则 `g_wp_auto_last = now`，下个间隔再试，不往断掉的链路里发下载）；触发时 `g_wp_random_apply = 1`、`g_wp_dl_orient = g_orient_portrait`、`g_wp_auto_last = now`、状态文本、`run_thread(random_wallpaper_thread)`。状态文本继续走 `wp_set_status_guarded`（不在壁纸页时它提前返回，是安全的）。`scr_wp` 分支其余内容原样不动，只改了分支头注释。`wp_src_dd_cb` 切到网络时立即下载、`wp_auto_dd_cb` 改间隔时打时间戳、`build_wp` 开机打时间戳、下载线程、每 tick 的 worker 交接、天气自动刷新、NTP、`mode_sm.c`/`wifi.c` 切换代码一律不动。
+
+### 4. 宿主机测试（新增 `test/test_wp_auto.c`，已在 `test/run_asan.sh` 登记）
+
+30 项，全部内容：(a) 到期+在线+在首页（`scr_time`）：触发——`g_wp_random_apply==1`、`g_wp_auto_last` 打到现在、`g_worker_busy==1`、fake curl 真跑了、状态行“自动更新：正在下载随机壁纸...”；(b) 间隔内（4 分钟前）：不触发，`auto_last` 不变；(c) 离线：不触发，但 `auto_last` 被推到现在（下个间隔再试），`g_wifi_ok` 保持 0；(d) 来源=本地：不触发；(e) 间隔=关闭：不触发；(f) 到期+在线+在壁纸页：仍触发（挪动没弄坏原来能走的路）。fake `wpa_cli`/`ip`/`curl`（state 文件驱动，test_wifi_gate.c 同款）+ fake shell（`mode_sm_set_shell`，STA server 确保直接返回）+ fake /data。反向验证：同一份测试在 v2.13 树上编，case 1 五项全 FAIL、case 3 计时推送 FAIL、case 6 仍 PASS——测试确实能抓住这个 bug。
+
+全套 `test/run_asan.sh`：**1567 PASS，0 FAIL**（v2.13 日志 1537 + 本版新增 30；计数以日志 `^FAIL` 行数为准，不看脚本退出码；日志 `~/workspace/build/v214_asan_full.log`）。
+
+## v2.14 板上核对清单（新增）
+
+1. 开机联网，来源=网络，间隔=5 分钟，停在首页不动；5 分钟后首页背景应自己换掉（不用进壁纸设置页）。
+2. `/tmp/clockui.log` 里应有“自动更新：正在下载随机壁纸...”。
+3. 来源改回本地 → 停在首页 5 分钟以上，背景不再自己换。
+4. 间隔改回关闭 → 同上，不再自己换。
+5. 断网时不下载，下个间隔联网后恢复自动换。
+6. 进壁纸设置页仍正常（列表、预览、设为壁纸、切到网络立即下第一张）。
+7. 安装：**只换 `v3s_clock_ui`**（→ `/usr/bin/`，重启应用）。`wallpaper_server` / `index.html` / 预置图与 v2.13 一字不差，不用换。
+
+## v2.13 新增（STA 网页上传 + IP 提示行，2026-12-03）
+
+### 1. STA 模式也能网页上传（用户 2026-12-03 13:56 确认）
+
+以前只有进 AP 上传模式（V3s-AP 热点）才能打开网页上传页：`wallpaper_server` 只在 AP 切换的 MS_AP_SERVICES 第 3 步才启动，退出 AP 时还会被 kill 掉，STA 连上 WiFi 后它根本没在跑。本版改动：`ui_poll.c` 的 `g_wifi_ok` 0→1 跃变处（v2.5 NTP 自动同步的同一位置），NTP 触发之后调新增的 `mode_sm_ensure_wallpaper_server()`（`src/mode_sm.c`）：先 `pidof` 查 server 在不在跑，不在才用 AP 切换完全相同的命令起它（`mkdir -p /data /www; wallpaper_server --root /www --port 8080 & sleep 1`），验活后记一行日志（`sta: wallpaper_server started, alive=1`，失败记 `alive=0`）。
+
+- 只在跃变时触发一次：已在跑就不重复起；离线（无跃变）绝不起；每 tick 不调。
+- AP 流程一律不动：进 AP 仍先 kill 再起；出 AP 回 STA 后靠下一次 0→1 跃变重新起。
+- server 本身不用改：它绑 `INADDR_ANY`（`web_src/wallpaper_server.c:976`），监听所有网卡，STA 下热点分配的 IP 一样能接；上传采纳（`wp_upload_watch_tick`）不分模式；页面用相对路径（`/status`、`/upload`），换 IP 照常打开，不需要 captive portal，手机直接输地址就行。
+
+### 2. 壁纸屏 IP 提示行
+
+壁纸设置屏新增一行 `g_wp_ip_label`（`src/ui_wp.c`），内容取自现成的 `wp_ap_url()`（`wallpaper.c:1172`，getifaddrs 实时读 wlan0 的 IPv4，不写死）：
+
+- 有 IP：`本机 IP：<ip>`（第一行）+ `访问 http://<ip>:8080 上传壁纸`（第二行）
+- 无 IP：`未联网，无 IP`
+
+两行是故意的：完整 URL 放 360px 宽的一行里会在地址中间断开，所以 IP 和 URL 各占一行。位置在状态行（y=180）与左侧列表之间：IP 行 y=224，列表相应下移至 (20,268) 360×146（原 (20,224) 360×190），状态行 / IP 行 / 列表三者不重叠（状态行换两行时底边正好到 224，IP 行顶边 224；列表底边 414，底部提示行 y=428 不动；预览框 x≥420，IP 行宽 360 不碰它）。刷新时机：`ui_poll` 每 tick（与“手动连接”同 tick）+ `wp_show_mode()`（模式切换后立即变）；文本不变时不重写（与 v2.0.3 状态行同款防刷逻辑）。字体 FONT_CJK（16px），颜色与状态行同色 0x00ff88。
+
+### 3. 字库审计
+
+新字符串只引入一个新字“访”：`test/audit_font16.py`——16px 缺 **0**（556 个 UI 字符全过，v2.12.1 的 555 + 访；`test/ui_chars_audit.h` 已同步到 556）；28px 缺 163（v2.12.1 基线 162 + 访——访只在 16px 的 IP 行里出现，28px 的全局检查本来就是过近似的，见 v2.11 README 第 6 点）。
+
+### 4. 宿主机测试（新增 `test/test_sta_upload.c`，已在 `test/run_asan.sh` 登记）
+
+26 项，全部内容：(a) 离线时不起 server、无 sta 日志；(b) 0→1 跃变且 server 未在跑时恰好起一次，日志有 `sta: wallpaper_server started, alive=1`；(c) 在线后继续 tick 不重复起，已在跑时直接调 ensure 返回 1 且不发启动命令；(d) 启动失败（server 始终不 alive）时 ensure 返回 0、日志 `alive=0`、恰好一次启动尝试；(e) 模拟 AP 退出 kill 后，下一次 0→1 跃变重新起；(f) IP 行：无地址显示“未联网，无 IP”，fake getifaddrs 给 wlan0 配 172.20.10.5 后显示本机 IP 与 `http://172.20.10.5:8080`；(g) ui_poll tick 路径：进壁纸屏后改 fake 地址，一个 tick 即跟变；(h) 几何：状态行底 ≤ IP 行顶 ≤ IP 行底 ≤ 列表顶、列表底 ≤ 428、列表确在 (20,268) 360×146、IP 行确在 y=224，状态行换两行后仍不重叠。fake shell 经 `mode_sm_set_shell` 注入（test_mode_sm.c 同款），fake getifaddrs 只拦截 `wp_ap_url` 的调用（全树只有这一处用它）。
+
+全套 `test/run_asan.sh`：**1537 PASS，0 FAIL**（v2.12.1 日志 1506 + 本版新增 26；另有 5 项是 v2.12.1 树里已有的网页 pan/zoom 检查——那次日志是 12-02 14:34 生成的，pan/zoom 修复当晚 23:36 才进树，所以旧日志没计入，本次一起计入；计数以日志 `^FAIL` 行数为准，不看脚本退出码；日志 `~/workspace/build/v213_asan_full.log`）。
+
+### 5. iPhone 热点说明（先实测）
+
+iPhone 个人热点是否允许两个客户端互访，说法不一：有人实测能 ping 通、设备间能直连，也有人说 iOS 默认开了网络隔离、设备间互相看不到。先用 iPhone 热点测（板测第 2 条）；若手机打不开 V3s 的 IP，改用 ChinaNet 这类普通路由器再测一次（一般没开客户端隔离）。
+
+## v2.13 板上核对清单（新增）
+
+1. 设备屏版本号显示 **v2.13**；连手机热点，串口见 NTP 成功 + `sta: wallpaper_server started, alive=1`。
+2. 手机浏览器开 `http://<STA IP>:8080`，上传页能打开；上传一张图，屏幕换壁纸。
+3. 壁纸屏 IP 行显示 STA 的 IP 与 `http://<ip>:8080`；断开 WiFi 后变“未联网，无 IP”。
+4. 进一次 AP 上传模式再退出：IP 行变 192.168.10.1，手机连 V3s-AP 仍能上传（回归）。
+5. 若 iPhone 热点下手机打不开 V3s 的 IP，改 ChinaNet 路由器再测一次（隔离问题）。
+6. 安装：**只换 `v3s_clock_ui`**（→ `/usr/bin/`，重启应用）。`wallpaper_server` / `index.html` / 预置图与 v2.12.1 一字不差，不用换。
 
 ## v2.12.1 修复（益智游戏格线缺失，2026-12-02）
 

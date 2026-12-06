@@ -91,6 +91,12 @@ void ui_poll_cb(lv_timer_t *t)
         if (ok && !prev_ok) {
             ntp_try_once_async();
             log_add("ntp: auto sync on connect");
+            /* v2.13: STA mode can serve the web upload page too -- the
+             * server binds INADDR_ANY, so the hotspot-assigned IP works
+             * as well as the AP address. Start it here (once per
+             * transition) if it is not already running; the AP flow
+             * (kill on exit, restart on entry) is untouched. */
+            mode_sm_ensure_wallpaper_server();
         }
         prev_ok = ok;
         if (ok && !warmed) wp_warm_both_start();
@@ -101,6 +107,51 @@ void ui_poll_cb(lv_timer_t *t)
      * stamps the timer on launch, so a manual / city-switch refresh
      * pushes the next automatic one out. */
     if (wx_auto_due()) wx_refresh_async();
+    /* v2.14: network auto-update -- moved OUT of the scr_wp branch
+     * (board 2026-12-06, v2.13): the check used to live only in the
+     * wallpaper-screen branch below, so it ran only while the user
+     * was ON the wallpaper screen -- on the home screen the interval
+     * never fired and nothing ever downloaded until the user happened
+     * to enter the settings page (where it fired at once, since
+     * g_wp_auto_last was stale). Same class of bug as the v2.0.4
+     * web-upload adoption and the v2.3 worker handoff, both already
+     * moved to every tick. Now it runs on EVERY tick regardless of
+     * screen, next to the weather auto-refresh above, with all the
+     * old guards unchanged: source=网络 + interval set + worker idle
+     * + WiFi up (cached flag first, live probe if 0; offline stamps
+     * the timer and retries next interval instead of firing a
+     * download into a dead link). The status text still goes through
+     * wp_set_status_guarded, which is a no-op off the wallpaper
+     * screen (it returns early when !g_wp_status). */
+    {
+        pthread_mutex_lock(&g_lock);
+        int au_busy = g_worker_busy;
+        pthread_mutex_unlock(&g_lock);
+        if (g_wp_source_net && g_wp_auto_min > 0 && !au_busy) {
+            long now_t = time(NULL);
+            if (now_t - g_wp_auto_last >= (long)g_wp_auto_min * 60) {
+                pthread_mutex_lock(&g_lock);
+                int ok = g_wifi_ok;
+                pthread_mutex_unlock(&g_lock);
+                if (!ok) ok = wifi_live_connected();
+                if (!ok) {
+                    pthread_mutex_lock(&g_lock);
+                    g_wp_auto_last = now_t;   /* offline: retry next interval */
+                    pthread_mutex_unlock(&g_lock);
+                } else {
+                    pthread_mutex_lock(&g_lock);
+                    g_wp_random_apply = 1;
+                    /* v2.3: the download is for the home orientation
+                     * (the B file + URL follow it). */
+                    g_wp_dl_orient = g_orient_portrait;
+                    g_wp_auto_last = now_t;
+                    pthread_mutex_unlock(&g_lock);
+                    wp_set_status_guarded("自动更新：正在下载随机壁纸...");
+                    run_thread(random_wallpaper_thread);
+                }
+            }
+        }
+    }
     /* v2.3: the worker's wallpaper handoff runs on EVERY tick
      * regardless of screen (moved out of the scr_wp branch -- the
      * auto-update download can finish while the user is on any
@@ -314,7 +365,10 @@ void ui_poll_cb(lv_timer_t *t)
         net_sync_switch_ui();
         return;
     }
-    /* 壁纸界面：下载状态 + 预览/应用 + 网络自动更新计时 */
+    /* 壁纸界面：下载状态 + 预览/应用
+     * v2.14: 网络自动更新计时已不在这个分支里 -- 它现在跑在上面每 tick
+     * 都执行的公共段（见 wx_auto_due() 后的 v2.14 块），否则只有在壁纸
+     * 页时才会触发（v2.13 的 bug，板 2026-12-06）。 */
     if (lv_scr_act() == scr_wp) {
         /* v2.0.3: the status label is written ONLY when its text changes.
          * The old code called lv_label_set_text(g_wp_status, ms) on
@@ -330,6 +384,10 @@ void ui_poll_cb(lv_timer_t *t)
          * fills it once; only a scan/selection/apply touches it) -- the
          * perceived refresh was the status label right above it. */
         wp_sync_switch_ui();
+        /* v2.13: refresh the IP hint line on the same tick (it reads the
+         * live wlan0 address, so it follows connect/disconnect and
+         * AP<->STA switches without entering the screen again). */
+        wp_ip_label_refresh();
         if (mode_sm_active() || g_ap_on || mode_sm_has_fail()) {
             char ms[192]; mode_sm_status(ms, sizeof(ms));
             /* v2.1: in web-upload (AP) mode, append the manual URL with
@@ -359,39 +417,6 @@ void ui_poll_cb(lv_timer_t *t)
          * on scr_wp -- a download finishing on another screen used
          * to wait until the user happened to visit the wallpaper
          * screen. */
-        /* v1.9: network auto-update -- source=网络 + interval set + WiFi
-         * up + idle: download + apply a new random wallpaper on schedule.
-         * v2.0.3 (symptom C): the trigger used to read the cached
-         * g_wifi_ok only -- after a failed switch verdict the flag can
-         * stay 0 while the link is really up (wpa_supplicant completes
-         * late). When the interval fires and the flag is 0, probe the
-         * live state once (wifi_live_connected heals the flag on
-         * success); if still offline, wait for the next interval
-         * instead of firing a download into a dead link. */
-        if (g_wp_source_net && g_wp_auto_min > 0 && !busy) {
-            long now_t = time(NULL);
-            if (now_t - g_wp_auto_last >= (long)g_wp_auto_min * 60) {
-                pthread_mutex_lock(&g_lock);
-                int ok = g_wifi_ok;
-                pthread_mutex_unlock(&g_lock);
-                if (!ok) ok = wifi_live_connected();
-                if (!ok) {
-                    pthread_mutex_lock(&g_lock);
-                    g_wp_auto_last = now_t;   /* offline: retry next interval */
-                    pthread_mutex_unlock(&g_lock);
-                } else {
-                    pthread_mutex_lock(&g_lock);
-                    g_wp_random_apply = 1;
-                    /* v2.3: the download is for the home orientation
-                     * (the B file + URL follow it). */
-                    g_wp_dl_orient = g_orient_portrait;
-                    g_wp_auto_last = now_t;
-                    pthread_mutex_unlock(&g_lock);
-                    wp_set_status_guarded("自动更新：正在下载随机壁纸...");
-                    run_thread(random_wallpaper_thread);
-                }
-            }
-        }
         return;
     }
     /* 时间设置界面：NTP 状态 */
