@@ -4,7 +4,7 @@ Lichee Pi Zero（V3s，800×480 LCD，内核 5.2.0）+ TF-WiFi-8723BS（SDIO，�
 
 **分支说明**：`main` 分支只有这一个 README（大纲）和 `scripts/S99clockui`。其余全部文件、代码、二进制和下面的分文档都在 `debug` 分支。
 
-**最新发布 [V0.2](https://github.com/1215548/v3s_linux_clock_wifi/releases/tag/V0.2)**（2026-12-06）：时钟 UI v2.14——v2.13：STA 连上 WiFi 后也起网页上传服务、壁纸屏 IP 提示行；v2.14：壁纸网络自动更新改为后台触发（不用进壁纸设置页，按间隔自动换）。源码在 `clock_ui/`，交付包在 `releases/v2.14/`，技术说明见 [08](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/08-v0.2-clock-ui-technical-notes.md)（[07](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/07-v0.1-clock-ui-technical-notes.md) 为 V0.1 底本）。
+**最新发布 [V0.3](https://github.com/1215548/v3s_linux_clock_wifi/releases/tag/V0.3)**（2026-12-11）：时钟 UI v2.21——v2.15 NTP 更新间隔；v2.16 FCEUX 整合替代 InfoNES；v2.17 音频设置；v2.18 真录音 + 真 MP3；v2.19 游戏时音频（游戏声音 / 音乐随机播放）；v2.20 AAC/M4A 播放 + 进度条拖动；v2.21 MP3 列表提速 + 进游戏停手动播放。源码在 `clock_ui/`，交付包在 `releases/v2.21/`，技术说明见 [09](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/09-v0.3-clock-ui-technical-notes.md)（[07](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/07-v0.1-clock-ui-technical-notes.md) 为 V0.1 底本，[08](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/08-v0.2-clock-ui-technical-notes.md) 为 V0.2 增量）。
 
 ## 大纲
 
@@ -18,6 +18,7 @@ Lichee Pi Zero（V3s，800×480 LCD，内核 5.2.0）+ TF-WiFi-8723BS（SDIO，�
 | 06 | 脚本：自启、一键开热点、安全重启 | [docs/06-scripts.md](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/06-scripts.md) |
 | 07 | 时钟 UI V0.1：LVGL 移植、益智游戏、测试、上传接口、天气、菜单项、源码说明 | [docs/07-v0.1-clock-ui-technical-notes.md](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/07-v0.1-clock-ui-technical-notes.md) |
 | 08 | 时钟 UI V0.2：STA 上传、IP 提示行、壁纸后台自动更新 | [docs/08-v0.2-clock-ui-technical-notes.md](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/08-v0.2-clock-ui-technical-notes.md) |
+| 09 | 时钟 UI V0.3：NTP 间隔、FCEUX 整合、音频全套（录音/MP3/AAC/游戏时音频）、问题与知识 | [docs/09-v0.3-clock-ui-technical-notes.md](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/09-v0.3-clock-ui-technical-notes.md) |
 
 ## 快速开始
 
@@ -53,6 +54,12 @@ v2.13 + v2.14（2026-12-03/06）。v2.13：STA 连上 WiFi 后自动起 `wallpap
 
 安装：只换 `v3s_clock_ui` → `/usr/bin/`，重启应用。交付包在 `releases/v2.14/v3s_clock_ui_v2_14_oldtc_slim.zip`（sha256 `4bf43ae3…f79f`；v2.13 的包一并入库在 `releases/v2.13/`）。编译必须用 ARM GNU 8.3 老工具链（`__clone3` 问题，见 [07 §1](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/07-v0.1-clock-ui-technical-notes.md)）。宿主机测试 1567 PASS，0 FAIL；v2.14 板测待确认。注意：本版 `APP_VERSION` 仍为 `v2.13`（设备详情屏显示的版本号），见 [08 附录 A](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/08-v0.2-clock-ui-technical-notes.md)。
 
+## 时钟 UI（V0.3）
+
+v2.15 → v2.21（2026-12-07/11）。这一段主线是音频从无到有：v2.15 NTP 更新间隔（板无 RTC，时钟整夜漂移几秒）；v2.16 FCEUX 整合替代 InfoNES（nespad 手柄、uinput 补加载、下滑退出，v2.16.1/2 修中文 ROM 列表）；v2.17 音频设置屏（音量/静音/DAC 存 `/data/audio.conf`，与 FCEUX 共用）；v2.18 真录音（arecord 子进程、最多 10 条）+ 真 MP3（minimp3 子进程），移除网络电台占位；v2.19 游戏时音频（声卡独占二选一：游戏声音或随机音乐，FCEUX 带 `SDL_AUDIODRIVER=dummy`），附带修列表首进为空；v2.20 AAC/M4A 播放（FAAD2 + 自写解复用，按文件头嗅探，改后缀的 AAC 也能播）+ 进度条拖动 seek；v2.21 MP3 列表提速（时长改 Xing 头/码率估算，不再全文件扫描）+ 进游戏先停手动播放。音频 bring-up 的关键一坑：DTB 路由漏 `HPCOM` 致耳机虚拟地不上电（CTIA 没声、OMTP 能响），DTB v3 一行修复。技术说明见 [09](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/09-v0.3-clock-ui-technical-notes.md)，含每个问题的根因、解法、所需知识与核心代码摘录。
+
+安装：只换 `v3s_clock_ui` → `/usr/bin/`，重启应用（游戏需板上另有 `/usr/bin/fceux`、`/usr/bin/nespad`、`uinput.ko`；录音需 `/usr/bin/arecord` 与 `/usr/share/alsa/` 配置）。交付包在 `releases/v2.21/v3s_clock_ui_v2_21_oldtc_slim.zip`（sha256 `009c80ad…fefe`）。编译必须用 ARM GNU 8.3 老工具链（`__clone3` 问题，见 [07 §1](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/07-v0.1-clock-ui-technical-notes.md)）。宿主机测试 1816 PASS，0 FAIL；v2.21 板测待确认（清单见 [09 §9](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/09-v0.3-clock-ui-technical-notes.md)）。
+
 ## 开机自启
 
 自启有两条路，二选一，不用两个都做：
@@ -79,11 +86,12 @@ chmod +x /etc/init.d/S99clockui
 
 ```
 README.md
-docs/01-mmc1-dtb.md … docs/08-v0.2-clock-ui-technical-notes.md
-clock_ui/       时钟 UI v2.14 源码（LVGL 8.3、src/、test/、web_src/、www/）
+docs/01-mmc1-dtb.md … docs/09-v0.3-clock-ui-technical-notes.md
+clock_ui/       时钟 UI v2.21 源码（LVGL 8.3、src/、test/、web_src/、www/）
 releases/v2.12.1/  V0.1 交付包 v3s_clock_ui_v2_12_1_oldtc_slim.zip
 releases/v2.13/  V0.2 一并入库的 v2.13 交付包 v3s_clock_ui_v2_13_oldtc_slim.zip
 releases/v2.14/  V0.2 交付包 v3s_clock_ui_v2_14_oldtc_slim.zip
+releases/v2.21/  V0.3 交付包 v3s_clock_ui_v2_21_oldtc_slim.zip
 dtb/            补好的 dtb + 反编译 dts（MMC1 开启）
 drivers/        build_r8723bs.sh（编模块的脚本；.ko 本身不在仓库里，见下）
 firmware/rtlwifi/  rtl8723bs_nic.bin（必需）+ rtl8723bs_wowlan.bin
