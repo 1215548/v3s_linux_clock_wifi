@@ -19,6 +19,7 @@ Lichee Pi Zero（V3s，800×480 LCD，内核 5.2.0）+ TF-WiFi-8723BS（SDIO，�
 | 07 | 时钟 UI V0.1：LVGL 移植、益智游戏、测试、上传接口、天气、菜单项、源码说明 | [docs/07-v0.1-clock-ui-technical-notes.md](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/07-v0.1-clock-ui-technical-notes.md) |
 | 08 | 时钟 UI V0.2：STA 上传、IP 提示行、壁纸后台自动更新 | [docs/08-v0.2-clock-ui-technical-notes.md](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/08-v0.2-clock-ui-technical-notes.md) |
 | 09 | 时钟 UI V0.3：NTP 间隔、FCEUX 整合、音频全套（录音/MP3/AAC/游戏时音频）、问题与知识 | [docs/09-v0.3-clock-ui-technical-notes.md](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/09-v0.3-clock-ui-technical-notes.md) |
+| 10 | 远程调试：静态 gdbserver 部署、VS Code launch.json、会话生命周期、传输与报错速查 | [docs/10-remote-debug-gdbserver.md](https://github.com/1215548/v3s_linux_clock_wifi/blob/debug/docs/10-remote-debug-gdbserver.md) |
 
 ## 快速开始
 
@@ -86,7 +87,7 @@ chmod +x /etc/init.d/S99clockui
 
 ```
 README.md
-docs/01-mmc1-dtb.md … docs/09-v0.3-clock-ui-technical-notes.md
+docs/01-mmc1-dtb.md … docs/10-remote-debug-gdbserver.md
 clock_ui/       时钟 UI v2.21 源码（LVGL 8.3、src/、test/、web_src/、www/）
 releases/v2.12.1/  V0.1 交付包 v3s_clock_ui_v2_12_1_oldtc_slim.zip
 releases/v2.13/  V0.2 一并入库的 v2.13 交付包 v3s_clock_ui_v2_13_oldtc_slim.zip
