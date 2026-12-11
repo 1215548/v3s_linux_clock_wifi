@@ -4,6 +4,8 @@
  *   menu: 10 cards, 36 deg spacing, AI 对话 still on top at
  *         startup; tapping 益智游戏 opens the select screen; both
  *         cards open their game screens; back buttons return.
+ *         (v2.17: 11 cards, 360/11 deg spacing -- the count check
+ *         below was updated; AI 对话 is still item 6 on top.)
  *   fonts: 益智游戏 / 五子棋 / 数独 resolve in FONT_MID; the five
  *         new glyphs (益智棋数独) match their golden files through
  *         the real LVGL decoder (same pattern as test_font_menu.c).
@@ -248,7 +250,7 @@ int main(void)
             lv_area_t ar; lv_obj_get_coords(c, &ar);
             if (lv_area_get_width(&ar) == 100 && lv_area_get_height(&ar) == 52) cards++;
         }
-        CHECK(cards == 10, "menu has 10 ring cards");
+        CHECK(cards == 11, "menu has 11 ring cards");
         CHECK(strcmp(menu_centre_name(), "AI 对话") == 0,
               "menu centre shows AI 对话 at startup (item 6 on top)");
         int cx, cy;

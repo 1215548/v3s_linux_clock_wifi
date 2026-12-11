@@ -55,8 +55,8 @@ static uint32_t utf8_next(const char **p)
     return cp;
 }
 
-static const char *menu_names[10] = {
-    "网络设置", "壁纸设置", "系统说明", "Nes游戏", "设备详情", "时间设置", "AI 对话", "天气", "益智游戏", "返回首页",
+static const char *menu_names[11] = {
+    "网络设置", "壁纸设置", "系统说明", "Nes游戏", "设备详情", "时间设置", "AI 对话", "天气", "益智游戏", "音频设置", "返回首页",
 };
 
 /* v2.11: one golden check for a (cp, name, box_w, box_h, adv_w, ofs, file) */
@@ -118,7 +118,7 @@ int main(void)
     lv_disp_drv_register(&disp_drv);
 
     /* --- every menu-name glyph exists in FONT_MID (28px) --- */
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < 11; i++) {
         int ok = 1, nchars = 0;
         const char *p = menu_names[i];
         while (*p) {
@@ -209,6 +209,12 @@ int main(void)
     /* --- 天 / 气 (v2.11): descriptor + real-decoder bitmap round-trip --- */
     check_golden(0x5929, "天", 26, 26, 28, 1, -4, "test/tian_golden.txt");
     check_golden(0x6C14, "气", 27, 28, 28, 0, -4, "test/qi_golden.txt");
+
+    /* --- 音 / 频 (v2.17): the two audio-menu glyphs missing from the
+     * 28px font (audit sparse miss); without them "音频设置" would show
+     * as "  设置" in the menu centre disk. --- */
+    check_golden(0x97F3, "音", 26, 28, 28, 1, -4, "test/audio_glyph_97F3_golden.txt");
+    check_golden(0x9891, "频", 27, 28, 28, 1, -4, "test/audio_glyph_9891_golden.txt");
 
     printf(failures ? "FONT MENU TEST: %d FAILURES\n" : "FONT MENU TEST: all checks passed\n", failures);
     return failures ? 1 : 0;

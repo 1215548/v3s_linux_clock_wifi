@@ -119,7 +119,44 @@ void ntp_btn_cb(lv_event_t *e)
      * a second tap while a sync runs is a no-op (no double spawn).
      * The label still says syncing: one IS running. */
     ntp_try_once_async();
+    /* v2.15: a manual sync defers the next automatic one (same
+     * semantics as the weather auto-refresh: a manual refresh pushes
+     * the next automatic one out). */
+    pthread_mutex_lock(&g_lock);
+    g_ntp_last = time(NULL);
+    pthread_mutex_unlock(&g_lock);
     lv_label_set_text(g_ntp_label, "正在同步 NTP ...");
+}
+
+/* v2.15: NTP auto-sync interval options (minutes), 0 = off. */
+static const int ntp_mins[] = {0, 15, 30, 60, 120};
+
+static void ntp_dropdown_font(lv_obj_t *dd)
+{
+    lv_obj_set_style_text_font(dd, FONT_CJK, 0);
+    lv_obj_t *list = lv_dropdown_get_list(dd);
+    if (list) lv_obj_set_style_text_font(list, FONT_CJK, 0);
+}
+
+/* v2.15: NTP auto-sync interval dropdown. Mirrors wp_auto_dd_cb: the
+ * value is saved at once and the timer is reset, so the next
+ * automatic sync is one full interval away. Non-static: the host test
+ * drives it directly. */
+void ntp_auto_dd_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) return;
+    lv_obj_t *dd = lv_event_get_target(e);
+    int idx = lv_dropdown_get_selected(dd);
+    if (idx < 0 || idx > 4) idx = 0;
+    g_ntp_auto_min = ntp_mins[idx];
+    pthread_mutex_lock(&g_lock);
+    g_ntp_last = time(NULL);
+    pthread_mutex_unlock(&g_lock);
+    ntp_config_save();
+    char b[128];
+    if (g_ntp_auto_min == 0) snprintf(b, sizeof(b), "NTP 自动更新：已关闭");
+    else snprintf(b, sizeof(b), "NTP 自动更新：每 %d 分钟同步一次", g_ntp_auto_min);
+    lv_label_set_text(g_ntp_label, b);
 }
 
 static void cal_value_cb(lv_event_t *e)
@@ -176,6 +213,7 @@ void roller_opts(lv_obj_t *r, int from, int to, int cur)
 }
 void build_clock(void)
 {
+    ntp_config_load();   /* v2.15: restore the NTP interval before the dropdown is built */
     scr_clock = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(scr_clock, lv_color_hex(0x101418), 0);
     mk_topbar(scr_clock, "时间设置");
@@ -210,6 +248,21 @@ void build_clock(void)
     mk_label(scr_clock, "分", FONT_CJK, 0xffffff, LV_ALIGN_TOP_LEFT, 596, 248);
     mk_btn(scr_clock, "设置时间", 680, 130, 100, 56, set_time_btn_cb, NULL);
     mk_btn(scr_clock, "强制 NTP 同步", 440, 280, 220, 56, ntp_btn_cb, NULL);
+    /* v2.15: NTP auto-sync interval. The dropdown list opens upward
+     * on its own when there is no room below (lv_dropdown_open flips
+     * direction), so y=348 is safe; no EVENT_BUBBLE -- it is far
+     * below the top swipe strip (the wallpaper dropdowns at y=64
+     * needed it, this one does not). */
+    mk_label(scr_clock, "NTP 更新间隔：", FONT_CJK, 0xffffff, LV_ALIGN_TOP_LEFT, 440, 360);
+    g_ntp_auto_dd = lv_dropdown_create(scr_clock);
+    lv_dropdown_set_options(g_ntp_auto_dd, "关闭\n15 分钟\n30 分钟\n1 小时\n2 小时");
+    lv_obj_set_size(g_ntp_auto_dd, 180, 44);
+    lv_obj_align(g_ntp_auto_dd, LV_ALIGN_TOP_LEFT, 560, 348);
+    int nai = 0;
+    for (int i = 0; i < 5; i++) if (ntp_mins[i] == g_ntp_auto_min) nai = i;
+    lv_dropdown_set_selected(g_ntp_auto_dd, nai);
+    ntp_dropdown_font(g_ntp_auto_dd);
+    lv_obj_add_event_cb(g_ntp_auto_dd, ntp_auto_dd_cb, LV_EVENT_VALUE_CHANGED, NULL);
     g_ntp_label = mk_label(scr_clock, "", FONT_CJK, 0x00ff88, LV_ALIGN_TOP_LEFT, 40, 418);
     lv_label_set_long_mode(g_ntp_label, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(g_ntp_label, 720);

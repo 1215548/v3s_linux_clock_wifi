@@ -11,4 +11,10 @@ void *ntp_thread(void *arg);
  * manual button and the auto-sync-on-connect path share it. */
 int ntp_try_once_async(void);
 
+/* v2.15: NTP auto-sync interval persistence (/data/ntp.conf,
+ * "interval_min=N"). load() keeps the default (30) when the file is
+ * missing and falls back to 30 on an invalid number. */
+void ntp_config_load(void);
+void ntp_config_save(void);
+
 #endif /* NET_H */

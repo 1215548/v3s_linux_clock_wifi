@@ -91,6 +91,13 @@ void ui_poll_cb(lv_timer_t *t)
         if (ok && !prev_ok) {
             ntp_try_once_async();
             log_add("ntp: auto sync on connect");
+            /* v2.15: the connect sync also stamps the periodic timer
+             * (same as a manual sync: the next automatic sync is one
+             * full interval away, not "due at once" because g_ntp_last
+             * is still 0/stale). */
+            pthread_mutex_lock(&g_lock);
+            g_ntp_last = time(NULL);
+            pthread_mutex_unlock(&g_lock);
             /* v2.13: STA mode can serve the web upload page too -- the
              * server binds INADDR_ANY, so the hotspot-assigned IP works
              * as well as the AP address. Start it here (once per
@@ -148,6 +155,46 @@ void ui_poll_cb(lv_timer_t *t)
                     pthread_mutex_unlock(&g_lock);
                     wp_set_status_guarded("自动更新：正在下载随机壁纸...");
                     run_thread(random_wallpaper_thread);
+                }
+            }
+        }
+    }
+    /* v2.15: NTP periodic sync -- the 2026-11-30 "sync every 30 min
+     * while online" requirement, whose interval half was never built
+     * (board 2026-12-07, v2.14: the clock ran several seconds fast
+     * overnight because NTP only fired once on connect and the board
+     * has no RTC). Runs on EVERY tick regardless of screen, next to
+     * the weather auto-refresh and the wallpaper auto-update above:
+     * interval set + no attempt running + due + WiFi up (cached flag
+     * first, live probe if 0). On trigger the timer is stamped first,
+     * so a failed attempt still retries one interval later; offline
+     * stamps the timer too and retries next interval (same rule as
+     * the wallpaper offline path). The log line is distinct from the
+     * connect sync ("ntp: auto sync on connect") so the two can be
+     * told apart in /tmp/clockui.log. */
+    {
+        pthread_mutex_lock(&g_lock);
+        int ntp_running = g_ntp_running;
+        pthread_mutex_unlock(&g_lock);
+        if (g_ntp_auto_min > 0 && !ntp_running) {
+            long now_t = time(NULL);
+            if (now_t - g_ntp_last >= (long)g_ntp_auto_min * 60) {
+                pthread_mutex_lock(&g_lock);
+                int ok = g_wifi_ok;
+                pthread_mutex_unlock(&g_lock);
+                if (!ok) ok = wifi_live_connected();
+                if (!ok) {
+                    pthread_mutex_lock(&g_lock);
+                    g_ntp_last = now_t;   /* offline: retry next interval */
+                    pthread_mutex_unlock(&g_lock);
+                } else {
+                    pthread_mutex_lock(&g_lock);
+                    g_ntp_last = now_t;
+                    pthread_mutex_unlock(&g_lock);
+                    char nb[64];
+                    snprintf(nb, sizeof(nb), "ntp: periodic sync (interval %dm)", g_ntp_auto_min);
+                    log_add(nb);
+                    ntp_try_once_async();
                 }
             }
         }

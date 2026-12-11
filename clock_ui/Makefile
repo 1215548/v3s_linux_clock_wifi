@@ -38,18 +38,39 @@ else
 ZLIB_CFLAGS := -I$(ZLIB_PREFIX)/include
 ZLIB_LIBS := $(ZLIB_PREFIX)/lib/libz.a
 endif
-CFLAGS += $(CHAT_CFLAGS) $(ZLIB_CFLAGS)
+# v2.17: audio settings (src/audio_mixer.c, ALSA simple-mixer API).
+# ARM: static alsa-lib built with the 8.3 toolchain for FCEUX r5
+# ($(ALSA_PREFIX), libasound.a + headers). HOST: system headers +
+# host libasound.so (run_asan.sh adds -lasound to CURL_LIB the same
+# way -lz rides along there).
+ALSA_PREFIX ?= $(HOME)/workspace/build/fceux_r5/alsa_install
+ifeq ($(HOST),1)
+ALSA_CFLAGS :=
+ALSA_LIBS := -lasound
+else
+ALSA_CFLAGS := -I$(ALSA_PREFIX)/include
+ALSA_LIBS := $(ALSA_PREFIX)/lib/libasound.a
+endif
+CFLAGS += $(CHAT_CFLAGS) $(ZLIB_CFLAGS) $(ALSA_CFLAGS)
+# v2.20: AAC playback (FAAD2 2.11.4, vendored at src/vendor/faad2/,
+# GPL -- see COPYING there; only libfaad core, no frontend). The
+# defines replace the autotools config.h the upstream build would
+# generate. Built with the same 8.3 toolchain as everything else
+# (static, no __clone3).
+CFLAGS += -Isrc/vendor/faad2 -DHAVE_STDINT_H=1 -DHAVE_STRING_H=1 \
+          -DPACKAGE_VERSION=\"2.11.4\"
+FAAD_SRCS := $(wildcard src/vendor/faad2/*.c)
 
 LVGL_SRCS := $(shell find lvgl/src -name "*.c")
 DRV_SRCS  := lv_drivers/display/fbdev.c lv_drivers/indev/evdev.c
-SRCS := $(wildcard src/*.c) $(LVGL_SRCS) $(DRV_SRCS) lv_font_gb2312_16.c lv_font_gb2312_28.c
+SRCS := $(wildcard src/*.c) $(FAAD_SRCS) $(LVGL_SRCS) $(DRV_SRCS) lv_font_gb2312_16.c lv_font_gb2312_28.c
 OBJS := $(SRCS:.c=.o)
 TARGET := v3s_clock_ui
 
 all: $(TARGET)
 
 $(TARGET): $(OBJS)
-	$(CC) $(CFLAGS) -o $@ $(OBJS) $(CHAT_LIBS) $(ZLIB_LIBS) $(LDFLAGS)
+	$(CC) $(CFLAGS) -o $@ $(OBJS) $(CHAT_LIBS) $(ZLIB_LIBS) $(ALSA_LIBS) $(LDFLAGS)
 
 %.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@

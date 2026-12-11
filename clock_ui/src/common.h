@@ -38,7 +38,7 @@ extern lv_font_t lv_font_gb2312_28;  /* 28px, only the chars used by this UI (43
 /* v2.0.3: single source of truth for the app version. main.c prints it
  * at startup, the 设备详情 screen shows it ("程序版本：v2.0.5"), so
  * every future build shows its own version with no extra per-build step. */
-#define APP_VERSION "v2.13"
+#define APP_VERSION "v2.21"
 /* v2.3: orientation (home screen only; menu + sub-screens stay
  * landscape). g_orient_portrait: 0 = landscape (as before), 1 =
  * portrait. Persisted in ui.conf as orient=0/1 (ui_toast.c).
@@ -131,6 +131,7 @@ extern lv_font_t lv_font_gb2312_28;  /* 28px, only the chars used by this UI (43
 #define WALLPAPER_CURRENT_V "/data/wallpaper/current_v.truecolor"
 #define WALLPAPER_CURRENT_LEGACY "/data/wallpaper/current.truecolor"
 #define WALLPAPER_CONF    "/data/wallpaper/wp.conf"   /* source + auto interval */
+#define NTP_CONF          "/data/ntp.conf"   /* v2.15: NTP auto-sync interval */
 /* v2.1: UI preferences (toast + home time/date position), separate from
  * wp.conf so the wallpaper code never has to parse them.
  * v2.3: also orient=N (0 landscape, 1 portrait). */
@@ -159,7 +160,19 @@ extern lv_font_t lv_font_gb2312_28;  /* 28px, only the chars used by this UI (43
 #define CONF_PATH      "/etc/wpa_supplicant.conf"
 #define KO_PATH        "/ko_path"
 #define ROM_DIR        "/usr/create_by_E/rom"
-#define INFONES_PATH   "/usr/create_by_E/InfoNES"
+/* v2.16: NES emulator is FCEUX (r4, static, fbdev) instead of InfoNES.
+ * FCEUX takes the ROM path as argv[1] and reads input through SDL's
+ * evdev driver (SDL_VIDEODRIVER=evdev, set in the game child before
+ * execl -- see nes.c). The pad daemon nespad injects the XLTCA29555
+ * buttons as a uinput keyboard; it needs /dev/uinput, which needs the
+ * uinput.ko module (reboot loses it -- see nes_ensure_uinput()).
+ * UINPUT_KO_PATH is the board location we TRY first; it is NOT
+ * verified -- the module's real board path is still unconfirmed
+ * (see README v2.16). If it is not there, the game still starts. */
+#define FCEUX_PATH     "/usr/bin/fceux"
+#define NESPAD_PATH    "/usr/bin/nespad"
+#define UINPUT_DEV     "/dev/uinput"
+#define UINPUT_KO_PATH "/ko_path/uinput.ko"
 #define HOSTAPD_CONF   "/etc/hostapd.conf"
 
 #define FONT_CJK  (&lv_font_gb2312_16)
@@ -191,6 +204,12 @@ extern char g_ntp_status[128];
  * Both are set only under g_lock. */
 extern int g_ntp_running;
 extern int g_ntp_settled;
+/* v2.15: NTP auto-sync interval (minutes), 0 = off, default 30; and the
+ * last time a sync was TRIGGERED (time(NULL)), 0 = never -- the
+ * periodic check in ui_poll_cb fires when now - last >= interval*60.
+ * Both are set only under g_lock. */
+extern int g_ntp_auto_min;
+extern long g_ntp_last;
 extern char g_dl_status[256];
 extern int  g_ap_on;
 extern char g_cur_wallpaper[256];
@@ -222,6 +241,9 @@ extern lv_obj_t *scr_net, *scr_wp, *scr_comms, *scr_nes, *scr_dev, *scr_clock;
 extern lv_obj_t *scr_chat;   /* v2.7: AI 对话屏（ui_chat.c 建） */
 extern lv_obj_t *scr_wx;     /* v2.11: 天气屏（ui_weather.c 建） */
 extern lv_obj_t *scr_games, *scr_gomoku, *scr_sudoku;   /* v2.12: 益智游戏（ui_games.c 建） */
+extern lv_obj_t *scr_audio;   /* v2.17: 音频设置屏（ui_audio.c 建） */
+extern lv_obj_t *scr_rec;     /* v2.18: 咪头测试屏（ui_rec.c 建） */
+extern lv_obj_t *scr_mp3;     /* v2.18: MP3播放屏（ui_mp3.c 建） */
 extern lv_obj_t *g_boot_bar, *g_boot_label;
 extern lv_obj_t *g_conn_status, *g_conn_log;
 extern lv_obj_t *g_time_label, *g_date_label, *g_time_bg;
@@ -237,6 +259,7 @@ extern lv_obj_t *g_wp_status, *g_wp_list, *g_wp_preview, *g_wp_src_label;
 extern lv_obj_t *g_wp_ip_label;   /* v2.13: wallpaper screen IP hint line */
 extern lv_obj_t *g_dev_text;
 extern lv_obj_t *g_ntp_label;
+extern lv_obj_t *g_ntp_auto_dd;   /* v2.15: NTP interval dropdown (ui_clock.c) */
 extern lv_obj_t *g_roll_h, *g_roll_mi;   /* v2.1: date is an lv_calendar now (ui_clock.c); only hour/minute rollers remain */
 extern lv_obj_t *g_clock_cal;             /* v2.1: the calendar widget (ui_clock.c) */
 extern lv_obj_t *g_clock_year_label;      /* v2.2: showed-year label under the calendar */
@@ -291,6 +314,10 @@ void ui_config_save(void);
 void toast_init(void);
 void toast_show(void);
 void toast_hide(void);
+/* v2.17: transient message toast (ui_toast.c) -- a short centred label
+ * on lv_layer_top(), auto-hidden after ~2.5 s. toast_show() only opens
+ * the quick-settings shade; this is the message API. */
+void toast_msg(const char *msg);
 int  toast_is_open(void);
 void toast_tick(void);
 /* v2.1: shared gesture handler for the toast (PRESSED/PRESSING/
@@ -349,6 +376,9 @@ void build_comms(void);
 void build_nes(void);
 void build_dev(void);
 void build_clock(void);
+void build_audio(void);   /* v2.17: 音频设置屏（ui_audio.c 建） */
+void build_rec(void);     /* v2.18: 咪头测试屏（ui_rec.c 建） */
+void build_mp3(void);     /* v2.18: MP3播放屏（ui_mp3.c 建） */
 void ui_poll_cb(lv_timer_t *t);
 /* cross-screen callbacks used by ui_poll_cb (defined in ui_net.c) */
 void net_list_btn_cb(lv_event_t *e);

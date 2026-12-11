@@ -17,6 +17,13 @@
  * card width 100 px, still no overlap, 8 px gap). The initial
  * rotation is +54 deg so item 6 ("AI 对话", base 216 deg) still sits
  * exactly on top at startup (6*36 + 54 = 270).
+ * v2.17: 10 -> 11 items ("音频设置" inserted before "返回首页",
+ * 360/11 deg spacing; adjacent centres are 2*175*sin(360/22) ~=
+ * 98.6 px apart, card width 100 px -- the adjacent cards sit ~32.7
+ * deg off the top, so their zoom is ~93% (effective width ~93 px),
+ * still no overlap). The initial rotation is +74 deg so item 6
+ * ("AI 对话", base 6*360/11 = 196.36 deg) still sits on top at
+ * startup (196.36 + 74 = 270.36, inside the d<=26 selection band).
  *
  * Geometry (800x480): ring centre (400, 258), radius 175, cards 100x52.
  * v2.1: radius 150 -> 175, cards 116x60 -> 100x52, centre disk 180x100
@@ -27,20 +34,20 @@
  * top-right 截图 button moved to the global toast. The "拖动旋转" hint
  * moved from y=52 to y=10: at R=175 the top card spans y 57..109, so
  * the old hint position would sit on top of it.
- * Item i base angle = i * 360/10 (LVGL trig: 0 deg = 3 o'clock, clockwise).
+ * Item i base angle = i * 360/RING_N (LVGL trig: 0 deg = 3 o'clock, clockwise).
  * Selection point = top of the ring = 270 deg.
  * Depth: items near the top are full size / opaque; items on the far
  * side shrink and fade (transform_zoom + opa, recomputed on every move).
- * Only 10 small cards move, so a drag costs 10 repositions, no full
+ * Only 11 small cards move, so a drag costs 11 repositions, no full
  * redraw -- v2.0.3: that claim was wrong for v2.0-v2.0.2 (ring_layout
  * called lv_obj_move_foreground every step, and LVGL invalidates the
  * whole parent on each move -- 20 full screens per drag, see
  * ring_layout). Now moves/styles apply only on change.
- * All 10 items and their targets are unchanged from v1.1-v1.9, plus the
+ * All 11 items and their targets are unchanged from v1.1-v1.9, plus the
  * v2.7 "AI 对话" (not a scr_* target: it builds/loads its own screen)
  * and the v2.11 "天气" (same: ui_weather.c builds/loads its own screen)
  * and the v2.12 "益智游戏" (same: ui_games.c builds/loads its own
- * screens). */
+ * screens) and the v2.17 "音频设置" (scr_audio, ui_audio.c). */
 #include "common.h"
 #include "ui_chat.h"
 #include "ui_weather.h"
@@ -55,10 +62,10 @@
 #define RING_CARD_H 52
 #define RING_TOP_DEG 270   /* selection point: 12 o'clock */
 #define RING_TAP_MOVE 10   /* px: finger moved less than this = a tap */
-/* v2.12: 10 items, 36 deg apart. RING_ROT_INIT puts item 6 (AI 对话)
- * exactly on top at startup (6*36 + 54 = 270). */
-#define RING_N 10
-#define RING_ROT_INIT 54
+/* v2.17: 11 items, 360/11 deg apart. RING_ROT_INIT puts item 6 (AI 对话)
+ * on top at startup (6*360/11 + 74 = 270.36). */
+#define RING_N 11
+#define RING_ROT_INIT 74
 
 static lv_obj_t *g_ring_cards[RING_N];
 static lv_obj_t *g_ring_labels[RING_N];
@@ -69,11 +76,11 @@ static int g_ring_rot = RING_ROT_INIT;   /* global rotation, degrees (unbounded)
 static int g_ring_cur = 0;   /* index of the item nearest the top */
 
 static const char *menu_names[RING_N] = {
-    "网络设置", "壁纸设置", "系统说明", "Nes游戏", "设备详情", "时间设置", "AI 对话", "天气", "益智游戏", "返回首页",
+    "网络设置", "壁纸设置", "系统说明", "Nes游戏", "设备详情", "时间设置", "AI 对话", "天气", "益智游戏", "音频设置", "返回首页",
 };
 static const char *menu_descs[RING_N] = {
     "WiFi 扫描与连接", "来源与自动更新", "各功能使用说明",
-    "ROM 列表", "进程与磁盘", "NTP 与手动设置", "硅基流动对话", "和风天气 24小时/7日", "五子棋 · 数独", "回到时间界面",
+    "ROM 列表", "进程与磁盘", "NTP 与手动设置", "硅基流动对话", "和风天气 24小时/7日", "五子棋 · 数独", "音量 / 静音 / DAC", "回到时间界面",
 };
 
 /* angle of item i at the current rotation, normalised to [0, 360) */
@@ -100,8 +107,9 @@ static void menu_open_idx(int idx)
      *（那时还是 NULL），所以这里用序号在点击时再查全局屏指针。
      * v2.7: idx 6 ("AI 对话") 不是 scr_* 目标 -- 对话屏自己建屏/切屏。
      * v2.11: idx 7 ("天气") 同理 -- 天气屏自己建屏/切屏。
-     * v2.12: idx 8 ("益智游戏") 同理 -- 游戏屏自己建屏/切屏。 */
-    lv_obj_t *targets[] = {scr_net, scr_wp, scr_comms, scr_nes, scr_dev, scr_clock, NULL, NULL, NULL, scr_time};
+     * v2.12: idx 8 ("益智游戏") 同理 -- 游戏屏自己建屏/切屏。
+     * v2.17: idx 9 ("音频设置") 是 scr_audio, idx 10 ("返回首页") 是 scr_time。 */
+    lv_obj_t *targets[] = {scr_net, scr_wp, scr_comms, scr_nes, scr_dev, scr_clock, NULL, NULL, NULL, scr_audio, scr_time};
     if (idx < 0 || idx >= RING_N) return;
     if (idx == 6) { ui_chat_show(); return; }
     if (idx == 7) { ui_weather_show(); return; }
@@ -115,7 +123,7 @@ void menu_item_cb(lv_event_t *e)
     menu_open_idx(idx);
 }
 
-/* Reposition all 10 cards on the circle + depth (zoom/opa) + selection.
+/* Reposition all 11 cards on the circle + depth (zoom/opa) + selection.
  * Called on every drag step and on every snap-animation step.
  * v2.0.3 (board 2026-12-01 00:18, symptom D): the old version called
  * lv_obj_move_foreground() for every near-top card on EVERY step -- and
@@ -130,9 +138,9 @@ void menu_item_cb(lv_event_t *e)
  * caches below). Visuals are identical: same final positions, zoom,
  * opacity, border/background and draw order -- only redundant
  * invalidations are gone. */
-static int ring_sel[RING_N] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};   /* 1 = selected style (d<=26) */
-static int ring_zoom[RING_N] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};  /* last zoom applied */
-static int ring_opa[RING_N] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};   /* last opa applied */
+static int ring_sel[RING_N] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};   /* 1 = selected style (d<=26) */
+static int ring_zoom[RING_N] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};  /* last zoom applied */
+static int ring_opa[RING_N] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};   /* last opa applied */
 static void ring_layout(void)
 {
     int best = 0, best_d = 1 << 30;

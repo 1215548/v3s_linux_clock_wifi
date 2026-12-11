@@ -16,8 +16,13 @@
 #include "ui_chat.h"
 #include "ui_weather.h"
 #include "ui_games.h"
+#include "ui_audio.h"
+#include "audio_config.h"
+#include "audio_mixer.h"
+#include "audio_mp3.h"   /* v2.18: hidden --play-mp3 child mode */
 #include "lv_drivers/display/fbdev.h"
 #include "lv_drivers/indev/evdev.h"
+#include <string.h>   /* v2.18: strcmp for the --play-mp3 check */
 #include <sys/resource.h>
 
 /* v2.0.2: unbind the framebuffer console (fbcon) so kernel printk stops
@@ -68,6 +73,25 @@ static void fbcon_unbind(void)
 
 int main(int argc, char **argv)
 {
+    /* v2.18: hidden MP3 player child mode -- MUST come before any
+     * LVGL/fbdev init (the child never touches the display). The UI
+     * fork/execs this same binary as `v3s_clock_ui --play-mp3
+     * <file> [start_sec]`; audio_mp3_play_file_at() decodes
+     * (MP3/minimp3 or AAC/FAAD2 by header sniff, v2.20) and plays
+     * via ALSA, then the child exits. start_sec is the progress-bar
+     * seek offset (v2.20, optional, default 0). _exit (not return)
+     * so the child's copy of the parent's stdio buffers is never
+     * flushed twice. test_main.c renames main() to clock_app_main
+     * and never passes this argv, so the host tests are unaffected. */
+    if ((argc == 3 || argc == 4) &&
+        strcmp(argv[1], "--play-mp3") == 0)
+        _exit(audio_mp3_play_file_at(argv[2],
+                                     argc == 4 ? atol(argv[3]) : 0));
+    /* v2.19: shuffle variant -- same hidden-child pattern. Started
+     * by launch_nes() when game_audio=1 (music while gaming); loops
+     * the dir in shuffled order until SIGTERM. */
+    if (argc == 3 && strcmp(argv[1], "--play-mp3-shuffle") == 0)
+        _exit(audio_mp3_play_shuffle_dir(argv[2]));
     (void)argc; (void)argv;
     dbg_install_crash_handler();   /* alt-stack [CRASH] handler, main thread */
     TR(0, "main start, v3s_clock_ui " APP_VERSION " (mode switch is a main-thread state machine)");
@@ -155,6 +179,14 @@ int main(int argc, char **argv)
      * BEFORE build_time() -- the home layout depends on g_time_pos.
      * toast_init() (below) loads it again, harmlessly. */
     ui_config_load();
+    /* v2.17: load the audio config + push it to the mixer BEFORE the
+     * first screen shows. A mixer failure only warns (stderr) and sets
+     * g_audio_mixer_ok=0 -- startup never blocks on audio; the audio
+     * screen shows the mixer status line. */
+    audio_config_load();
+    g_audio_mixer_ok = (audio_mixer_apply(&g_audio_cfg) == 0);
+    if (!g_audio_mixer_ok)
+        fprintf(stderr, "[audio] warning: mixer unavailable at startup, audio screen will show 不可用\n");
     /* v2.3: one-time migration of pre-v2.3 wallpaper files onto their
      * _h names (current.truecolor -> current_h.truecolor, ...). Runs
      * BEFORE build_time() reads the CURRENT file, so the first home
@@ -170,6 +202,11 @@ int main(int argc, char **argv)
     TR(17, "build_nes()");   build_nes();   TR(17, "build_nes done");
     TR(18, "build_dev()");   build_dev();   TR(18, "build_dev done");
     TR(19, "build_clock()"); build_clock(); TR(19, "build_clock done");
+    /* v2.17: 音频设置屏预建（toast_init 之前，toast 才能给它挂手势）。 */
+    TR(19, "build_audio()"); build_audio(); TR(19, "build_audio done, scr_audio=%p", (void *)scr_audio);
+    /* v2.18: 咪头测试 + MP3播放屏预建（同上）。 */
+    TR(19, "build_rec()"); build_rec(); TR(19, "build_rec done, scr_rec=%p", (void *)scr_rec);
+    TR(19, "build_mp3()"); build_mp3(); TR(19, "build_mp3 done, scr_mp3=%p", (void *)scr_mp3);
     /* v2.7: AI 对话屏预建（toast_init 之前，toast 才能给它挂手势）。 */
     TR(19, "ui_chat_build()"); ui_chat_build(); TR(19, "ui_chat_build done, scr_chat=%p", (void *)scr_chat);
     /* v2.11: 天气屏预建（同上，toast_init 之前）。 */

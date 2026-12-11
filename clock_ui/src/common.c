@@ -21,6 +21,8 @@ int  g_scan_done = 0;
 char g_ntp_status[128] = "";
 int  g_ntp_running = 0;   /* v2.5: NTP attempt in flight (net.c) */
 int  g_ntp_settled = 0;   /* v2.5: latest NTP attempt finished (net.c) */
+int  g_ntp_auto_min = 30; /* v2.15: NTP auto-sync interval (min), 0 = off */
+long g_ntp_last = 0;      /* v2.15: last NTP sync trigger (time(NULL)), 0 = never */
 char g_dl_status[256] = "";
 int  g_ap_on = 0;
 char g_cur_wallpaper[256] = "";
@@ -40,6 +42,9 @@ lv_obj_t *scr_net, *scr_wp, *scr_comms, *scr_nes, *scr_dev, *scr_clock;
 lv_obj_t *scr_chat;   /* v2.7: AI 对话屏（ui_chat.c 建） */
 lv_obj_t *scr_wx;     /* v2.11: 天气屏（ui_weather.c 建） */
 lv_obj_t *scr_games, *scr_gomoku, *scr_sudoku;   /* v2.12: 益智游戏（ui_games.c 建） */
+lv_obj_t *scr_audio = NULL;   /* v2.17: 音频设置屏（ui_audio.c 建） */
+lv_obj_t *scr_rec = NULL;     /* v2.18: 咪头测试屏（ui_rec.c 建） */
+lv_obj_t *scr_mp3 = NULL;     /* v2.18: MP3播放屏（ui_mp3.c 建） */
 lv_obj_t *g_boot_bar, *g_boot_label;
 lv_obj_t *g_conn_status, *g_conn_log;
 lv_obj_t *g_time_label, *g_date_label, *g_time_bg;
@@ -49,6 +54,7 @@ lv_obj_t *g_wp_status, *g_wp_list, *g_wp_preview, *g_wp_src_label;
 lv_obj_t *g_wp_ip_label = NULL;   /* v2.13: wallpaper screen IP hint line */
 lv_obj_t *g_dev_text;
 lv_obj_t *g_ntp_label;
+lv_obj_t *g_ntp_auto_dd;   /* v2.15: NTP interval dropdown (ui_clock.c) */
 lv_obj_t *g_roll_h, *g_roll_mi;
 char g_sel_ssid[64] = "";
 int  g_wp_source_net = 0;

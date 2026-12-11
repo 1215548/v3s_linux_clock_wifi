@@ -1,6 +1,6 @@
 /* Host test for v2.0 ring menu -- real LVGL 8.3 + fake pointer indev.
  * Checks, with no fbdev/evdev/board:
- *  - all 10 cards sit on the circle (distance from centre == R, +-2px)
+ *  - all 11 cards sit on the circle (distance from centre == R, +-2px)
  *  - the card nearest the top is the selected one (centre label matches)
  *  - dragging around the ring rotates it (rotation follows the finger)
  *  - release snaps the nearest card to the top (12 o'clock, +-2 deg)
@@ -21,6 +21,9 @@
  * v2.12: 10 items ("益智游戏" at index 8, before "返回首页", 36 deg
  * spacing, initial rotation +54 deg so item 6 still sits exactly on
  * top: 6*36+54 = 270).
+ * v2.17: 11 items ("音频设置" at index 9, before "返回首页", 360/11
+ * deg spacing, initial rotation +74 deg so item 6 still sits on top:
+ * 6*360/11+74 = 270.36).
  * Exit 0 = all checks pass. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -75,8 +78,8 @@ static void drag_arc(int a0, int a1, int steps)
     pump(60);   /* let the 250ms snap animation finish */
 }
 
-static const char *t_names[10] = {
-    "网络设置", "壁纸设置", "系统说明", "Nes游戏", "设备详情", "时间设置", "AI 对话", "天气", "益智游戏", "返回首页",
+static const char *t_names[11] = {
+    "网络设置", "壁纸设置", "系统说明", "Nes游戏", "设备详情", "时间设置", "AI 对话", "天气", "益智游戏", "音频设置", "返回首页",
 };
 
 /* centre of card i, found by its label text (child order changes:
@@ -99,7 +102,7 @@ static void card_centre(int i, int *x, int *y)
 static int top_card(void)
 {
     int best = -1, best_d = 1 << 30;
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < 11; i++) {
         int x, y; card_centre(i, &x, &y);
         int d = y - 83; if (d < 0) d = -d;
         if (d < best_d) { best_d = d; best = i; }
@@ -127,21 +130,21 @@ int main(void)
      * can actually switch to them (AI 对话 builds its own screen) */
     build_menu();
     build_net(); build_wp(); build_comms(); build_nes();
-    build_dev(); build_clock(); build_time();
+    build_dev(); build_clock(); build_time(); build_audio();
     lv_scr_load(scr_menu);
     pump(10);
 
-    /* --- geometry: all 10 cards on the circle, radius 175 +- 2 --- */
+    /* --- geometry: all 11 cards on the circle, radius 175 +- 2 --- */
     int on_circle = 1;
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < 11; i++) {
         int x, y; card_centre(i, &x, &y);
         double d = sqrt((double)(x - 400) * (x - 400) + (double)(y - 258) * (y - 258));
         if (fabs(d - 175.0) > 3.0) { printf("  card %d at (%d,%d) dist=%.1f\n", i, x, y, d); on_circle = 0; }
     }
-    CHECK(on_circle, "all 10 cards on the circle (dist from centre == 175 +-3px)");
+    CHECK(on_circle, "all 11 cards on the circle (dist from centre == 175 +-3px)");
 
-    /* --- selection: item 6 ("AI 对话", base angle 6*36+54 = 270 deg)
-     * sits exactly on the top at the initial rotation. --- */
+    /* --- selection: item 6 ("AI 对话", base angle 6*360/11+74 = 270.36 deg)
+     * sits on the top at the initial rotation. --- */
     int top = top_card();
     CHECK(top == 6, "initial top card is item 6 (angle 270 deg, exactly on top)");
     lv_obj_t *centre = NULL;
@@ -155,12 +158,13 @@ int main(void)
     CHECK(name_lbl != NULL && strcmp(lv_label_get_text(name_lbl), "AI 对话") == 0,
           "centre label shows selected item name (AI 对话 = item 6)");
 
-    /* --- drag: rotate the ring 36 deg counter-clockwise (one item step).
-     * Start on the top card (item 6, angle 270) and drag to angle 234:
-     * item 7 (base 7*36+54 = 306) lands at 270, exactly on top. --- */
-    drag_arc(270, 234, 10);
+    /* --- drag: rotate the ring one item step counter-clockwise
+     * (360/11 ~= 32.7 deg). Start on the top card (item 6, angle 270)
+     * and drag to angle 237: item 7 (base 7*360/11+74 = 303.09) lands
+     * at 270, exactly on top. --- */
+    drag_arc(270, 237, 10);
     top = top_card();
-    CHECK(top == 7, "after dragging 270->230 deg, top card is item 7 (snap)");
+    CHECK(top == 7, "after dragging 270->237 deg, top card is item 7 (snap)");
     int cx, cy; card_centre(7, &cx, &cy);
     CHECK(cy >= 75 && cy <= 91, "snapped item 7 sits at the top (y ~= 83)");
     name_lbl = centre ? lv_obj_get_child(centre, 0) : NULL;
@@ -171,9 +175,9 @@ int main(void)
      * disk. The bug was a missing 说 glyph in FONT_MID (centre label
      * showed "系统明"); the text was always the full string, so this
      * drags each item to the top in turn and reads the label back. --- */
-    for (int t = 0; t < 10; t++) {
+    for (int t = 0; t < 11; t++) {
         int cur = top_card();
-        int delta = (cur - t) * 360 / 10;         /* deg to bring t to top */
+        int delta = (cur - t) * 360 / 11;         /* deg to bring t to top */
         while (delta > 180) delta -= 360;
         while (delta <= -180) delta += 360;
         if (delta != 0) drag_arc(270, 270 + delta, 10);

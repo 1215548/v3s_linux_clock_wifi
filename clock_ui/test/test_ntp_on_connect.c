@@ -29,6 +29,17 @@
  * downloads use a fake curl on PATH (writes a >=1000-byte file to
  * the -o target + a marker file); the clock is driven by
  * test/fake_time.c (FAKE_TIME_EPOCH, read on every time() call).
+ * v2.15: the "offline" case (1) now owns its network simulation --
+ * fake wpa_cli (always DISCONNECTED) + fake ip (no output) on PATH.
+ * It used to only set g_wifi_ok=0 and assume nothing would look
+ * deeper; the v2.15 periodic NTP check probes the live state on due
+ * ticks (g_ntp_last=0 is always due), and leftover fake wpa_cli/ip
+ * from earlier suite tests (test_wp_auto / test_ntp_auto leave
+ * state="up") made the probe report CONNECTED, heal the flag, fire
+ * an attempt and start the warm-up -- failing both offline checks.
+ * The product behaviour (probe live state; the cached flag can be
+ * stale-0 while the link is really up -- v2.0.3 symptom C) is
+ * correct; the case must simulate a genuinely offline link.
  * Build: gcc -O1 -g -I. -Isrc test/test_ntp_on_connect.c
  *        $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c')
  *        lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c
@@ -144,6 +155,17 @@ int main(void)
         "[ -n \"$out\" ] && head -c 2000 /dev/zero > \"$out\"\n"
         "exit 0\n");
     system("chmod +x /tmp/fakebin/curl");
+    /* v2.15: fake wpa_cli / ip that always report DISCONNECTED + no
+     * IP -- the "offline" case (1) must simulate a genuinely offline
+     * link (see the header). Unconditional, no state file: leftover
+     * state="up" files from earlier suite tests must not leak in. */
+    write_file("/tmp/fakebin/wpa_cli",
+        "#!/bin/sh\n"
+        "echo \"wpa_state=DISCONNECTED\"\n"
+        "echo \"ssid=\"\n");
+    write_file("/tmp/fakebin/ip",
+        "#!/bin/sh\n");
+    system("chmod +x /tmp/fakebin/wpa_cli /tmp/fakebin/ip");
     setenv("PATH", "/tmp/fakebin:/usr/bin:/bin", 1);
     setenv("FAKE_TIME_EPOCH", "1000000000", 1);   /* 2001: insane clock */
 

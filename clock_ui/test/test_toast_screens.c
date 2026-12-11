@@ -102,11 +102,12 @@ int main(void)
     ui_config_load();
     build_boot(); build_conn(); build_time(); build_menu();
     build_net(); build_wp(); build_comms(); build_nes();
-    build_dev(); build_clock(); ui_games_build();
+    build_dev(); build_clock(); build_audio(); build_rec(); build_mp3(); ui_games_build();
     toast_init();
     pump(10);
 
-    /* --- top-strip swipe opens the toast on each of the nine screens --- */
+    /* --- top-strip swipe opens the toast on each of the twelve screens --- */
+    /* v2.18: +2 (咪头测试, MP3播放). */
     /* v2.9: the back button centre is per-screen -- 网络设置 moved to
      * (662,100) (centre 727,122), the other five stay bottom-right
      * (centre 727,454). */
@@ -118,6 +119,9 @@ int main(void)
         { scr_dev, "设备详情", 727, 454 },
         { scr_clock, "时间设置", 727, 454 },
         { scr_games, "益智游戏选择", 727, 454 },
+        { scr_audio, "音频设置", 727, 454 },
+        { scr_rec, "咪头测试", 727, 454 },
+        { scr_mp3, "MP3播放", 727, 454 },
         { scr_gomoku, "五子棋", 727, 454 },
         { scr_sudoku, "数独", 727, 454 },
     };

@@ -1,6 +1,277 @@
-# V3s 时钟主程序 v2.14（老工具链版）
+# V3s 时钟主程序 v2.21（老工具链版）
 
-v2.13 的全部内容 + **本版新增（见“v2.14 新增”一节）**：壁纸网络自动更新改为后台触发——不用进壁纸设置页，按设定间隔在后台自动下载并设为系统壁纸。其它文件不动，`src/wifi.c` / `src/net.c` / `src/wallpaper.c` / `src/chat.c` / `src/weather.c` 与 v2.13 的 md5 完全一致；server/index/预置图与 v2.13 一字不差（server 是 `web_src/` 源码重编的正确版，sha256 `c1434757…0a12b9`）。
+v2.20 的全部内容 + **本版新增（见“v2.21 新增”一节）**：修 MP3 列表进入慢（时长改文件头快速探测，不再全文件扫描）+ 修进游戏不停手动播放（游戏时音频设「游戏声音」时音乐还盖着游戏声）；`APP_VERSION` 改成 v2.21。其它文件不动，server/index/预置图与 v2.18 一字不差。
+
+## v2.21 新增（MP3 列表提速 + 进游戏停手动播放，2026-12-11）
+
+### 1. 背景
+
+两个用户实测问题：(1) 点 MP3播放 进列表明显慢。查源码确认：列表算每个文件时长时逐帧扫完整文件（`audio_mp3_scan_file`），且扫描循环每帧在顶部 memmove 约 64KB 缓冲 + 小 fread，文件越大越慢；ADTS 时长同样逐帧 fseeko+fread 走完整文件。(2) 正在 MP3 屏听音乐时把「游戏时音频」设为「游戏声音」，进游戏后音乐还在放、游戏声出不来。根因：`launch_nes()` 从不停 MP3 屏手动播放子进程，它继续占着独占的 ALSA 声卡；设「音乐」时 shuffle 子进程还会叠上去成两个播放器。
+
+### 2. 改动
+
+- **MP3 时长快速探测**（`src/audio_mp3.c` 新增 `audio_mp3_probe_file`，列表显示与进度条总时长都用它）：只读文件头——ID3v2 标签 seek 跳过（封面图可达 MB 级，不再逐字节找同步），64KB 窗口内找首帧；首帧带 Xing/Info 头（VBR）或 VBRI 头时用总帧数算时长，精确；无头时用首帧码率 + 音频字节数（扣 ID3v2 头与 ID3v1 尾 128B）估算，CBR 精确、VBR 无 Xing 时有误差（只影响显示时长与进度条末端）。禁止全文件扫描进列表路径。
+- **ADTS 时长估算**（`src/audio_m4a.c` `audio_adts_scan_duration` 改实现）：只走前 128 帧算平均字节/采样，再按文件大小缩放；CBR 与短文件精确。M4A 读 mdhd 本来就快，未动。
+- **帧走查 refill 修复**：MP3 seek 跳帧、保留的精确全扫描（`audio_mp3_scan_file`，现仅供主机测试对照快速探测）、ADTS seek 走查，缓冲都改成只在接近末尾时 memmove+fread，不再每帧搬 64KB / 每帧 fseeko+fread(7)。seek 定位结果不变（测试逐帧偏移断言覆盖）。
+- **进游戏停手动播放**（`src/ui_mp3.c/h` 新增 `mp3_stop_playback()`，`src/nes.c` `launch_nes()` 调用）：进游戏前无条件同步停掉 MP3 屏手动播放子进程（SIGTERM + 回收，声卡释放后再起 shuffle 子进程或 FCEUX，两者不重叠），不论 game_audio 是「游戏声音」还是「音乐」；设「音乐」时由 shuffle 子进程接管。出游戏不自动恢复手动播放，进度 UI 回到未播放状态。
+- `APP_VERSION` 改 v2.21。`src/mode_sm.c`、`src/wifi.c` 未动。
+
+### 3. 宿主机测试
+
+`test/test_audio_rec_mp3.c` 新增：Xing 合成文件（10 帧在盘、头声明 1000 帧）时长精确 26s、ID3v2+Xing、Info 单声道（偏移 21）、MPEG-2 Xing（576 采样/帧）、VBRI、CBR 估算与全扫描对照（1000 帧：probe 26s/1149356 采样 vs 全扫描 26s/1152000，误差 0.2%）、ID3v1 尾扣除、垃圾/缺失文件 -1、约 14MB 合成文件新旧路径对比（probe 0.07ms vs 全扫描 3.08ms，主机实测；时长 886 vs 888s，误差内）、ADTS 1000 帧估算 23s 与深处 seek 帧偏移精确；14.mp3（AAC）时长仍约 800s（既有目录扫描断言）。`test/test_nes_launch.c` 新增：game_audio=游戏声音 时进游戏手动播放子进程被 SIGTERM 并回收、无 shuffle 启动、出游戏不恢复；game_audio=音乐 时手动播放先停、shuffle 后起（顺序标记断言，不重叠）、出游戏 shuffle 停、手动不恢复。
+
+全套 `test/run_asan.sh`：**1816 PASS，0 FAIL**（v2.20 基线 1789 + 本版新增 27；计数以日志 `^FAIL` 行数为准，不看脚本退出码；日志 `~/workspace/build/v221_asan_full.log`）。
+
+### 4. 板上核对（只换 `v3s_clock_ui`，其余与 v2.18 相同）
+
+1. **只换 `/usr/bin/v3s_clock_ui`**，重启应用。`wallpaper_server` / `index.html` / 预置图与 v2.18 一字不差，不用换。设备详情屏程序版本应显示 **v2.21**。
+2. **进 MP3 列表速度**：music 里放大文件（十几 MB）多首，进 MP3播放屏应明显比 v2.20 快（接近秒开）；每首时长显示与 v2.20 对照应一致或差 1~2 秒内（VBR 无 Xing 的估算误差）。
+3. **进游戏停手动播放**：MP3 屏播放中，把「游戏时音频」设「游戏声音」进游戏，应只有游戏声、音乐停；设「音乐」进游戏，应是随机音乐且不与手动播放重叠；出游戏后手动播放不自动恢复（MP3 屏显示未播放）。
+4. **回归**：拖进度条 seek（MP3/AAC）、AAC 点播（14.mp3 约 13:20）、游戏随机播放、录音屏、音量/静音/DAC 照常。
+
+## v2.20 新增（AAC/M4A 播放 + 进度条拖动 seek，2026-12-11）
+
+### 1. 背景
+
+用户的 `music/14.mp3` 实际是 M4A（AAC 编码改了 .mp3 后缀），板上播放器只解 MP3，点播没声音；用户问能不能在板上直接播这种 AAC，并要求 MP3 播放屏加可拖动的进度条。
+
+### 2. 改动
+
+- **AAC 解码**：开源 FAAD2 2.11.4 的 libfaad 核心 vendoring 到 `src/vendor/faad2/`（**GPL**，见该目录 `COPYING`；只编 libfaad，不带 frontend），与其它代码一起用 8.3 工具链静态链入（`Makefile` 加 `FAAD_SRCS` 与配置宏，替代上游 autotools 生成的 config.h）。
+- **M4A 解复用**（`src/audio_m4a.c`，自写纯逻辑）：解析 MP4 box（ftyp/moov/trak/mdia/minf/stbl，含 64 位 box size 与 co64），选音频 track（hdlr `soun` + stsd `mp4a`），从 esds 取 AudioSpecificConfig 喂 `NeAACDecInit2`，stsz/stsc/stco/stts 建帧表（偏移/大小/起始时间）逐帧抽 AAC 裸帧解码。时长取 mdhd（只解析 box 不解码，列表保持快）。
+- **格式按文件头嗅探，不看后缀**：偏移 4 处 `ftyp` → M4A/AAC 路径；ADTS 同步字 → 裸 AAC 流路径（.aac）；其它 → 原 MP3/minimp3 路径。改后缀的 M4A（如 14.mp3）直接能播。点播子进程 `--play-mp3` 与游戏随机播放 `--play-mp3-shuffle` 共用同一分发，两种格式都支持；SIGTERM 干净停、解不出跳过等行为与原 MP3 路径一致。
+- **列表扫描**：`.mp3/.m4a/.aac` 后缀都列（大小写不敏感）；时长按嗅探结果算（MP3 帧头扫描 / M4A mdhd / ADTS 帧走查），改后缀的 AAC 显示正确时长。游戏时音乐的轻量计数同口径。
+- **进度条 + 拖动 seek**（`src/ui_mp3.c`）：elapsed 标签下方加 lv_slider 进度条（0..总时长秒，旋钮加大触摸区，EVENT_BUBBLE），停止按钮移到其右侧，列表位置不变（内容仍止于 y=420）。250ms tick 在非拖动时更新滑杆与 elapsed（elapsed = seek 偏移 + 已播时长）；拖动中 elapsed 预览目标时间；松手触发 seek：杀播放子进程，以 `--play-mp3 <path> <start_sec>` 重启。子进程定位：MP3 按帧头扫描跳帧，M4A 按帧表，ADTS 按帧走查；seek 到结尾/超尾按播完处理（停子进程、进度归零），不崩。停止/播完滑杆回 0，与原有行为一致。shuffle 模式不加 seek。
+- `APP_VERSION` 改 v2.20。`src/mode_sm.c`、`src/wifi.c` 未动。
+
+### 3. 宿主机测试
+
+`test/test_audio_rec_mp3.c` 新增：音乐后缀集与 seek clamp；MP3 seek 偏移（1000 帧构造文件，1s→帧 39、26s→帧 996、超尾→文件大小、垃圾文件→0）；M4A 解复用对真实素材 `~/workspace/user/files/14.mp3`（ftyp 嗅探、mdhd 时长约 800s、44100 立体声、帧表 17244 帧、ASC 提取、末帧恰止于 EOF、偏移/时间单调、按时间找帧）；FAAD2 解前 20 帧冒烟（Init2 成功、44100 立体声、采样数合理）；ADTS 头解析/时长/seek（构造帧）；目录扫描列 .aac/.m4a 且改后缀 AAC 显示约 800s。`test/run_asan.sh` 预编 FAAD2 对象并链入全部宿主机测试二进制。
+
+全套 `test/run_asan.sh`：**1789 PASS，0 FAIL**（v2.19 基线 1750 + 本版新增 39；计数以日志 `^FAIL` 行数为准，不看脚本退出码；日志 `~/workspace/build/v220_asan_full.log`）。
+
+### 4. 板上核对（只换 `v3s_clock_ui`，其余与 v2.18 相同）
+
+1. **只换 `/usr/bin/v3s_clock_ui`**，重启应用。`wallpaper_server` / `index.html` / 预置图与 v2.18 一字不差，不用换。设备详情屏程序版本应显示 **v2.20**。
+2. **AAC 点播**：music 目录里放改后缀的 AAC（如原来的 14.mp3）和/或 .m4a、.aac 文件，进 MP3播放屏：都应列出且时长正确（14.mp3 约 13:20）；点播应有声，elapsed 正常走。
+3. **拖进度条**：播放中拖动进度条到中间松手，应跳到该位置继续播，elapsed 与滑杆位置一致；拖到接近结尾松手，应很快播完并归零；拖到最末端松手应直接停止归零、不卡死。停止按钮照常。
+4. **游戏随机播放含 AAC**：音频设置「游戏时音频」设「音乐」，music 里混放 MP3 与 AAC，进游戏应随机播到两种格式都有声、游戏无声，出游戏音乐停。
+5. **MP3 回归**：真 MP3 点播、时长、拖动 seek、录音屏、音量/静音/DAC 照常。
+
+## v2.19 新增（游戏时音频：游戏声音 / 音乐随机播放，2026-12-11）
+
+### 1. 背景
+
+用户问：打游戏时能不能不听游戏声、改听自己的音乐。板上 ALSA 默认设备是独占的（plug → hw，无 dmix），游戏声和音乐不能同时打开声卡，只能二选一。用户定：音频设置里加「游戏时音频」选项，音乐用随机播放。
+
+### 2. 改动
+
+- **设置**：音频设置屏新增「游戏时音频」下拉框（游戏声音 / 音乐），在咪头测试 / MP3播放 按钮行右侧；改动立即保存，与音量/静音/DAC 同款。所有中文标签 FONT_CJK，下拉框本体与列表都设 FONT_CJK，加 EVENT_BUBBLE。
+- **配置**：`/data/audio.conf` 新增键 `game_audio=0/1`（0=游戏声音，默认；1=音乐）。原三键 `headphone_vol/muted/dac_on` 格式一字不动，FCEUX r10 忽略未知键，向后兼容；缺失/非法值回落 0。音量/静音/DAC 是混音器全局设置，对音乐同样生效。
+- **随机播放子进程**：同二进制隐藏模式 `v3s_clock_ui --play-mp3-shuffle <dir>`（`main()` 开头判 argv，与 `--play-mp3` 同位置）。扫目录下 `*.mp3`（大小写不敏感，只认普通文件，复用 MP3 屏的扫描过滤；轻量扫描不算时长，启动快），Fisher-Yates 洗牌逐首播（复用 `--play-mp3` 的 minimp3+ALSA 解码路径），一轮播完重新洗牌循环；歌数 >1 时上一轮最后一首不会成为下一轮第一首。单首解不出（0 采样，如 M4A 改名 .mp3）跳过播下一首；整轮 0 首能播则退出（防忙循环）；目录不存在/无 mp3 立即非 0 退出。SIGTERM/SIGINT 干净停止。
+- **游戏接线**（`src/nes.c` `launch_nes()`）：设为「音乐」且 `/usr/create_by_E/music` 至少有一首 .mp3 时，进游戏前先起随机播放子进程，FCEUX 带 `SDL_AUDIODRIVER=dummy` 启动（不抢声卡，游戏无声）；出游戏（下滑退出或游戏自己退出）先 SIGTERM 音乐子进程并回收，再停 nespad 回 UI。设为「音乐」但目录无歌：打日志，照常带游戏声音启动，不让用户听静音。音乐子进程起失败同样不挡游戏（退回游戏声音）。设为「游戏声音」时与 v2.18 完全一致。
+- `APP_VERSION` 改 v2.19。`src/mode_sm.c`、`src/wifi.c` 未动。
+- **附带修复（MP3/录音列表第一次进是空的）**：`src/ui_filelist.c` 的 `tracklist_refresh()` 用 `lv_obj_get_width(list)` 取列表宽度建行，但从未 load 过的屏子对象 coords 还是 0（`lv_obj_set_size` 只写 style、标 layout dirty，layout 要等活动屏刷新才跑），而进屏是先 refresh 再 show，第一次进时宽度读出 1，行全建成 1px 宽看不见；第二次进屏已 load 过才正常。修复：读宽度前先 `lv_obj_update_layout(list)`。一处同时治 MP3 和录音两个列表；调用顺序不变（refresh 在 show 前是为了不闪旧列表）。
+
+### 3. 宿主机测试
+
+`test/test_audio_config.c` 新增 game_audio 用例：默认/缺失/非法（2、-1）→ 0，1 读作 1，旧格式文件（无此键）→ 0，保存→读取往返，保存文件含 `game_audio=1` 行且原三行不变。`test/test_audio_rec_mp3.c` 新增：轻量计数（与全扫描同过滤）、洗牌纯函数（n=16 排列无重复且非恒等、avoid_first 在 200 个种子下恒成立且仍是排列、50 轮跨轮首尾不重复、n=1/n=2/n=0 边界）。
+
+全套 `test/run_asan.sh`：**1750 PASS，0 FAIL**（v2.18 基线 1729 + 本版新增 21；计数以日志 `^FAIL` 行数为准，不看脚本退出码；日志 `~/workspace/build/v219_asan_full.log`）。
+
+### 4. 板上核对（只换 `v3s_clock_ui`，其余与 v2.18 相同）
+
+1. **只换 `/usr/bin/v3s_clock_ui`**，重启应用。`wallpaper_server` / `index.html` / 预置图与 v2.18 一字不差，不用换。设备详情屏程序版本应显示 **v2.19**。
+2. 菜单 → 音频设置：咪头测试 / MP3播放 按钮行右侧应有「游戏时音频」下拉框，默认「游戏声音」，汉字正常显示（不是空白/方框）。切到「音乐」，重启应用后应仍是「音乐」（已存 `/data/audio.conf` 的 `game_audio=1`，可 `cat` 核对）。
+3. music 目录里放至少 2 首真 MP3，设「音乐」进游戏：应听到随机顺序的音乐、游戏本身无声；一首播完自动下一首；下滑退出游戏，音乐应立即停、回到时钟界面。
+4. 设回「游戏声音」进游戏：游戏声音照常，无音乐。
+5. 把 music 目录里的 mp3 全部移走（或改名），设「音乐」进游戏：应自动带游戏声音启动（不静音），日志 `/tmp/clockui.log` 里有 `game_audio=music but no mp3` 一行。
+6. 回归：音量/静音/DAC 设置照常；音乐模式下调音量，音乐音量跟着变；MP3播放屏点播、录音屏录音不受影响。
+7. **列表首进修复**：重启应用后第一次进 MP3播放，列表应直接看到歌（不用退出来再进第二次）；录音列表同理，第一次进就应看到已有录音。
+
+## v2.18 新增（真录音 + 真 MP3，网络电台移除，2026-12-10）
+
+### 1. 背景
+
+v2.17 的音频设置只有音量/静音/DAC 是真的，咪头测试 / MP3播放 / 网络电台只是占位。2026-12-10 21:46 用户板测证实：混音开关打开（Mic1 cap on、Mic1 Boost 4、ADC Gain 4、DAC on、Headphone 63 on）后，`arecord -D hw:0,0 -r 48000 -f S16_LE -c 2` 能录到声音、`aplay` 能放出来——录音通路已通，只差界面。用户定：录音 + MP3 一起做；网络收音机先移除（实现起来麻烦）；录音存 `/usr/create_by_E/recoder/`（注意拼写 recoder，不是 recorder），MP3 在 `/usr/create_by_E/music/`。
+
+### 2. 改动
+
+- **网络电台移除**：音频屏的网络电台按钮 + 回调删除；src/、test/ 里无残留，二进制里 `strings` 核对为 0（本 README 只在 v2.18 说明与 v2.17 历史小节里提及移除一事）。
+- **真录音**（新屏 `scr_rec`，`src/ui_rec.c` + 纯逻辑 `src/audio_rec.{h,c}`）：点 开始录制 先调 `audio_mixer_prepare_rec()`——先应用已存的音量/DAC 配置，再开 Mic1 捕获开关、Mic1 Boost 4、ADC Gain 4（带回读日志）；混音器不可用时拒绝开始、状态行显示“混音器：不可用”，绝不崩溃。录音是 fork/exec 的 arecord 子进程（与 nes.c 起 fceux 同款模式），`arecord -D hw:0,0 -r 48000 -f S16_LE -c 2 <文件>`，不带 `-d`（停止靠信号）；子进程环境里设好 `ALSA_CONFIG_PATH/DIR`（`/usr/share/alsa/`）。文件 `rec_YYYYMMDD_HHMMSS.wav`，同秒冲突加 `_2` 后缀。暂停 = SIGSTOP、继续 = SIGCONT；停止 = SIGTERM + 1 秒 + SIGKILL（arecord 收到 SIGTERM 自己写好 WAV 头）。大字时长标签（Montserrat 48，只显示数字）250ms 定时刷新，暂停时停住；离开本屏不停止录音。列表扫 `/usr/create_by_E/recoder/*.wav`（大小写不敏感后缀，只认普通文件，子目录/符号链接跳过），按名排序（rec_ 时间戳按名排即按时间排，最旧在前）；时长由文件大小算：`(size - 44) / 192000` 秒（48kHz 双声道 S16_LE = 192000 B/s），显示 mm:ss；每行点一下播放（aplay 子进程）、有 删除 按钮；最多 10 条，第 11 条保存时先删最旧的；空列表显示“暂无录音”。
+- **真 MP3**（新屏 `scr_mp3`，`src/ui_mp3.c` + `src/audio_mp3.{h,c}`）：列表扫 `MP3_DIR`（`/usr/create_by_E/music/`，`audio_mp3.c` 顶部 `#define`，一行可改），`*.mp3` 大小写不敏感；目录不存在显示“目录不存在：/usr/create_by_E/music/”。时长由手写帧头扫描算（3 帧连续有效才锁定、跳过 ID3v2、1152 采样/帧 MPEG-1、576 MPEG-2/2.5），扫不出的文件时长记 0 但仍列出。播放是同二进制的隐藏子进程模式 `v3s_clock_ui --play-mp3 <文件>`（`main()` 开头先判 argv、再初始化 LVGL，`_exit` 返回播放码；UI 用 SIGTERM 停它——不用线程，是因为 UI 线程绝不能被解码/ALSA 阻塞，且 SIGTERM 停得干净、无共享状态要收尾）。子进程用 minimp3（单头文件公有领域解码器，`src/vendor/minimp3.h`，2026-12-10 自上游取回，`MINIMP3_IMPLEMENTATION` 只在 `audio_mp3.c` 里）解码、PCM 写 ALSA `"default"`；PCM 设备在首帧解出后按该帧的实际采样率/声道打开（通常 44100 双声道，48000/单声道也行）；自然播完 `snd_pcm_drain`、被 SIGTERM 则 `snd_pcm_drop`，都正常退出；欠载 EPIPE 用 `snd_pcm_prepare` 恢复。MP3 列表行只有播放（没有删除；删除只属于录音）。
+- **共用列表组件**（`src/ui_filelist.{h,c}`）：两个屏共用——可滚动容器、行高 48px + 4px 间隔、“名字 mm:ss”、点行播放、可选每行 删除 按钮；长名字 `LV_LABEL_LONG_DOT` 截断；所有中文标签显式设 FONT_CJK；按钮加 EVENT_BUBBLE（v2.9 教训）。
+- **接线**：`common.h/.c` 加 `scr_rec` / `scr_mp3` / `build_rec()` / `build_mp3()`；`main.c` 里 `build_audio()` 之后、`toast_init()` 之前预建两屏；`ui_toast.c` 的手势屏数组加两屏；`ui_audio.c` 的两个按钮改调 `rec_enter()` / `mp3_enter()`（进屏前先刷新列表）。
+- **字库**：`test/audit_font16.py`——16px 缺 **0**；28px 缺 177（v2.17 是 172），新增的 5 个码点（多、盖、继、续、覆）全是 16px 渲染的标签（列表头“最多…覆盖最旧”、“继续”按钮），新屏里没有汉字用 28px 渲染（大字时长标签是 Montserrat 48、只显示数字/冒号/斜杠），不用补字。
+
+### 3. 宿主机测试（新增 `test/test_audio_rec_mp3.c`，42 项，已在 `test/run_asan.sh` 登记；另更新 `test_toast_screens.c` 到 12 个屏）
+
+WAV 时长数学（0/44/45 字节 → 0 秒、192044 → 1 秒、截断、10 分钟）；mm:ss（0、5、65、3907、负数）；.wav/.mp3 后缀（大小写不敏感真后缀，`.bak`/错后缀拒掉）；录音扫描（只认 *.wav 普通文件，txt/子目录/符号链接跳过，按名排即按时间排，时长由大小算，缺目录 → -1）；裁剪（14 条 → 留 10 条，删最旧 4 条）；新文件名（目录自动建、`rec_YYYYMMDD_HHMMSS.wav`、同秒冲突 → `_2`）；MP3 帧头扫描（手工做的有效帧：128kbps/44100Hz MPEG-1 Layer III，100 帧 → 115200 采样、44100Hz、双声道、2 秒；ID3v2 跳过；垃圾/2 帧文件 → -1）；minimp3 真解码手工帧（每帧 1152 采样、44100Hz、双声道——证明夹具是真能解的，不只是帧头长得像）；MP3 目录扫描（*.mp3 + *.MP3 列出、.txt 跳过、排序、50 帧 → 1 秒）。
+
+全套 `test/run_asan.sh`：**1729 PASS，0 FAIL**（v2.17 日志 1675 + 本版新增 54：新测试 42 + toast 屏测试新增 2 屏×6 项；计数以日志 `^FAIL` 行数为准，不看脚本退出码；日志 `~/workspace/build/v218_asan_full.log`）。
+
+### 4. 板上核对（只换 `v3s_clock_ui`，其余与 v2.17 相同）
+
+1. **只换 `/usr/bin/v3s_clock_ui`**，重启应用。`wallpaper_server` / `index.html` / 预置图与 v2.17 一字不差，不用换。
+2. 菜单 → 音频设置：网络电台按钮已不在，只剩“咪头测试 / MP3播放”。
+3. 点 咪头测试：首次列表显示“暂无录音”。点 开始录制，录 5 秒，中间点 暂停 等 2 秒，再点 继续，录满后点 停止；时长标签应实时走字、暂停时停住。
+4. 列表出现新文件 `rec_YYYYMMDD_HHMMSS.wav`，带时长（如 00:05）。点它播放，应听到刚才的录音；点 停止 停下。
+5. 点该行的 删除，文件从列表消失。
+6. 连续录 11 条（可短录），第 11 条保存后最旧的一条应自动消失（列表始终 ≤10 条）。
+7. 放一个 MP3 到 `/usr/create_by_E/music/`（如 `test.mp3`），进 MP3播放：列表出现该文件带时长；点它播放，应出声；顶部显示文件名与已播时间；点 停止 停下。
+8. 把 `/usr/create_by_E/music/` 整个移走再进 MP3播放：应显示“目录不存在：/usr/create_by_E/music/”。
+9. **关键验证项（暂停）**：第 3 步那条含一次暂停/继续的录音，回放时应完整无断、无杂音、无截断。暂停用的是 SIGSTOP/SIGCONT（arecord 能否在板上干净地挺过这两个信号 + 随后的 SIGTERM，只能板上验证）。若暂停后录音损坏或停止后文件无法播放，记下现象——fallback 是暂停时停掉当前段、继续时开新段、停止时拼接，不要自己改代码。
+10. 回归：`/data/audio.conf` 不变（音量/静音/DAC 不受录音影响）；重启后音量恢复仍正常；设备详情屏程序版本应显示 **v2.18**。
+
+## v2.17 新增（音频设置，2026-12-10）
+
+### 1. 背景
+
+板上混音开关默认全关（耳机 0/off、DAC off），之前每次放音都要手动 amixer。用户定：先做音量/静音菜单；咪头测试、MP3、网络电台只做占位（录音仍是 EIO、未调通，不做假功能）。
+
+### 2. 改动
+
+- 菜单 10 → 11 项：“音频设置”插在“返回首页”之前，环间距 360/11 度、半径仍 175；初始选中仍是 AI 对话（初始旋转 54 → 74 度）。相邻卡片中心距约 98.6px，卡片宽 100px——相邻卡片在顶部附近缩放约 93%（有效宽约 93px），不重叠。
+- 新增 `src/audio_config.{h,c}`：`/data/audio.conf` 的读/写/限幅（纯逻辑，宿主机可测）。格式是与 FCEUX r10 共用的约定：`headphone_vol=N`（0–63）、`muted=0/1`、`dac_on=0/1`；缺文件/非法值回落到 63/0/1；保存用 tmp+rename 原子写。
+- 新增 `src/audio_mixer.{h,c}`：ALSA mixer API（静态 alsa-lib，调用序列与 FCEUX r7 `v3s_audio_setup.cpp` 相同）——先设 `ALSA_CONFIG_PATH/DIR` 到 `/usr/share/alsa/`（仅当文件存在、环境未设时），再把 'Headphone Source' 枚举设为 DAC、'Headphone' 音量设为配置值、开关按 muted 开/关、'DAC' 开关按 dac_on 开/关；失败只打 `[audio] warning` 到 stderr、返回 -1，绝不阻塞启动。
+- 新增 `src/ui_audio.{h,c}`：音频设置屏（`mk_topbar` 默认返回按钮 (662,434) 130×40）。音量滑杆 + 数值 + −/+ 步进（改动立即应用并保存）；静音/DAC 各一个开关；耳机声源只读 “DAC”；三个占位按钮点一下只显示一条 2.5 秒提示（咪头测试待录音调通后启用 / MP3播放待接入 / 网络电台待接入），不做任何其它事；底部状态行显示混音器可用/不可用。所有中文标签显式设 FONT_CJK；滑杆/开关/按钮都加了 EVENT_BUBBLE（v2.9 教训）。
+- 新增 `toast_msg()`（`src/ui_toast.c`）：2.5 秒自动消失的消息提示（复用截图提示的 label+timer 模式，放在 `lv_layer_top()` 上）。注意：之前没有消息 toast API——`toast_show()` 只是打开快捷设置面板，没有文字参数；`toast_msg()` 是本版新增的。
+- 28px 字体补了两个字形：音 U+97F3、频 U+9891（`test/gen_audio_glyphs.py` 生成、`test/patch_audio_glyphs.py` 打补丁，ids 441–442，cmap_num 12 → 14；金色文件 `test/audio_glyph_*_golden.txt`，`test_font_menu.c` 用真实 LVGL 解码器核对）。之前 audit 显示这两个字在 28px 字体里缺失（sparse miss），“音频设置”在菜单中心圆盘会显示成“  设置”。
+- `main.c`：启动时 `ui_config_load()` 之后读 `/data/audio.conf` 并应用到混音器（失败只记日志，启动不阻塞）；`build_audio()` 在 `build_clock()` 之后、`ui_chat_build()` 之前（toast 才能给它挂手势）。
+- `Makefile`：ARM 链 `~/workspace/build/fceux_r5/alsa_install/lib/libasound.a`，HOST 链系统 `-lasound`；`test/run_asan.sh` 里 `-lasound` 跟 `-lz` 一样随 `CURL_LIB` 走（每个宿主机链接都编 `src/*.c`）。
+
+### 3. 宿主机测试（新增 `test/test_audio_config.c`，已在 `test/run_asan.sh` 登记；另更新 `test_ring.c` / `test_chat_menu.c` / `test_font_menu.c` / `test_toast_screens.c` / `test_games.c` 到 11 项环）
+
+15 项，全部内容：缺文件回落默认值（63/0/1）；音量 99 → 63、−5 → 0 双向限幅；muted/dac_on 只接受 0/1、其它值回落默认；未知键与畸形行忽略、有效行照常读；保存→读取往返三字段不变；保存文件确为 `headphone_vol=` / `muted=` / `dac_on=` 三行（FCEUX r10 共用的格式）；保存时也限幅（99 不会落盘）。
+
+全套 `test/run_asan.sh`：**1675 PASS，0 FAIL**（v2.16.2 日志 1639 + 本版新增 36；计数以日志 `^FAIL` 行数为准，不看脚本退出码；日志 `~/workspace/build/v217_asan_full2.log`）。第一轮曾有 1 个 FAIL（`test_games.c` 里漏改的“10 张环卡片”断言），修测试后重跑全套归零——该 FAIL 是测试本身没跟上 11 项环，不是程序问题。
+
+### 4. 板上核对（只换 `v3s_clock_ui`，其余与 v2.16.2 相同）
+
+1. **只换 `/usr/bin/v3s_clock_ui`**，重启应用。`wallpaper_server` / `index.html` / 预置图与 v2.16.2 一字不差，不用换。
+2. 从右边缘左滑进菜单，转动圆环——“音频设置”出现在“益智游戏”和“返回首页”之间；点进去。
+3. 拖音量滑杆（放着游戏/音乐时音量应立即跟随），旁边数字一致；−/+ 每次改 1。
+4. 静音开 → 耳机静音、滑杆数值不变；关 → 同音量恢复。DAC 关 → 无声；开 → 恢复。
+5. 耳机声源显示 “DAC”（不可改）。点“咪头测试 / MP3播放 / 网络电台”：只出现一条短提示、2.5 秒消失，不跳屏、不出声。
+6. 右下角“返回菜单”回圆环菜单。设备详情屏程序版本应显示 **v2.17**。
+7. 持久化：设音量 30、静音开，重启应用后仍是 30 且静音；`/data/audio.conf` 应为 `headphone_vol=30`、`muted=1`、`dac_on=1`。
+8. 串口启动日志不应有 `[audio] warning`；若混音器失败，音频屏底部状态行显示“混音器：不可用”。
+
+## v2.16.2 新增（NES 游戏列表递归扫描 + 大小写不敏感后缀，2026-12-10）
+
+### 1. 背景（用户 2026-12-10 板测）
+
+v2.16.1 修好中文字体后，用户的中文 ROM 还是没出现在列表里。原因不在字体也不在传输（SFTP 传上去的字节已核对是正确 UTF-8）：`build_nes()` 只扫 `ROM_DIR`（`/usr/create_by_E/rom`）顶层，且用大小写敏感的 `strstr(e->d_name, ".nes")` 匹配。用户的中文 ROM 放在子目录 `rom/hz/` 里，另有一些文件是大写 `.NES` 结尾——两类都扫不到。
+
+### 2. 改动（只动 `src/ui_nes.c` 一处 + 版本号）
+
+- 新增 `nes_scan_dir()`：递归扫描 `ROM_DIR`，最多 4 层子目录；用 `lstat` 判断类型，**符号链接一律不跟**（链出 ROM 树或成环的链接不会被扫描），跳过 `.` / `..`。
+- 新增 `nes_has_nes_ext()`：真后缀匹配、大小写不敏感——`.nes` / `.NES` / `.Nes` 都算，`x.nes.bak` 不算（旧的 `strstr(".nes")` 会把它误算进来）。
+- 列表按钮的 label 改为相对 `ROM_DIR` 的路径（如 `hz/[002] 桌面类 - 中国象棋.nes`，顶层仍是 `foo.nes`）；`nes_list_btn_cb()` 仍按 `ROM_DIR + "/" + label` 拼启动路径，所以子目录 ROM 启动时路径里带子目录。**每**个按钮 label 仍设 `FONT_CJK`（v2.16.1 的修法原样保留）。
+- `APP_VERSION` → `"v2.16.2"`。
+
+### 3. 宿主机测试（新增 `test/test_nes_list_subdir.c`，已在 `test/run_asan.sh` 登记）
+
+9 项，全部内容：假 ROM 目录里放一个顶层 `.nes`、一个子目录中文名 `.NES`（大写后缀）、一个两层嵌套的 `.Nes`、一个子目录 `x.nes.bak`、一个顶层 `top2.nes.bak`、一个子目录 `.txt`；列表恰好 3 个按钮；顶层 `.nes` 仍在；子目录 `.NES` 以相对路径 label `hz/[002] 桌面类 - 中国象棋.NES` 出现；嵌套 `.Nes` 以 `deep/deep.Nes` 出现；两个 `.nes.bak` 都不出现；每个按钮 label 的字体仍是 FONT_CJK（v2.16.1 不回归）；点子目录按钮时假 fceux 收到的参数是带子目录的完整路径 `/usr/create_by_E/rom/hz/[002] 桌面类 - 中国象棋.NES`。反向验证：对未修复的 `ui_nes.c` 跑此测试，6 项 FAIL（按钮数、两个子目录项、`.bak` 项、字体计数、点击项），证明测试能抓住这个 bug。
+
+全套 `test/run_asan.sh`：**1639 PASS，0 FAIL**（v2.16.1 日志 1630 + 本版新增 9；计数以日志 `^FAIL` 行数为准，不看脚本退出码；日志 `~/workspace/build/v2162_asan_full.log`）。
+
+### 4. 板上核对（只换 `v3s_clock_ui`，其余与 v2.16.1 相同）
+
+1. **只换 `/usr/bin/v3s_clock_ui`**，重启应用。`wallpaper_server` / `index.html` / 预置图与 v2.16.1 一字不差，不用换。
+2. ROM 不用动：`rom/hz/` 里的中文 ROM 就放在原地，`.NES` 大写后缀也不用改名。进“Nes游戏”列表应看到 `hz/[002] 桌面类 - 中国象棋.nes` 这样的条目（带子目录名前缀），点进去游戏能玩、下滑能退出。
+3. 设备详情屏程序版本应显示 **v2.16.2**。
+
+## v2.16.1 新增（NES 游戏列表中文 ROM 名显示，2026-12-10）
+
+### 1. 背景
+
+v2.16 的 `build_nes()` 把 ROM 文件名直接传给 `lv_list_add_btn()` 当按钮文字，却没给按钮的 label 设字体。LVGL 默认字体是 Montserrat 14、没有中文，所以中文 ROM 名在列表里显示为空白——和 v2.8 对话屏汉字不显示是同一个坑（ui_chat.c 里写明了：新控件必须显式设 FONT_CJK）。`ls` 显示 `??` 只是串口终端没有 UTF-8 语言环境，文件本身的字节是好的，不用管。
+
+### 2. 改动（只动 `src/ui_nes.c` 一处 + 版本号）
+
+- `build_nes()` 里 `lv_list_add_btn` 返回按钮后，取它的第 0 个子控件（就是 label，`nes_list_btn_cb` 里已经是这么取的），设 `lv_obj_set_style_text_font(l, FONT_CJK, 0)`。
+- `APP_VERSION` → `"v2.16.1"`。
+
+### 3. 宿主机测试（新增 `test/test_nes_list_font.c`，已在 `test/run_asan.sh` 登记）
+
+5 项，全部内容：假 ROM 目录（`/usr/create_by_E/rom`）里放一个 ASCII 名 `.nes`、一个中文名 `.nes`（UTF-8）、一个非 `.nes` 文件；列表恰好 2 个按钮（非 `.nes` 被跳过）；每个按钮 label 的字体都是 FONT_CJK；两个名字都原样出现在 label 文字里（顺序无关）。反向验证：对未修复的 `ui_nes.c` 跑此测试，恰好只在字体断言上 FAIL（其余 4 项 PASS），证明测试能抓住这个 bug。
+
+全套 `test/run_asan.sh`：**1630 PASS，0 FAIL**（v2.16 日志 1625 + 本版新增 5；计数以日志 `^FAIL` 行数为准，不看脚本退出码；日志 `~/workspace/build/v2161_asan_full.log`）。
+
+### 4. 板上核对（只换 `v3s_clock_ui`，其余与 v2.16 相同）
+
+1. 传一个中文名 ROM（如 `超级马里奥.nes`）到 `/usr/create_by_E/rom/`，进“Nes游戏”列表，中文名应正常显示；点进去游戏能玩、下滑能退出。
+2. **传输编码提醒**：LVGL 按 UTF-8 解码文件名。如果 SecureCRT 传的是 GBK 字节，修好字体后中文名会显示为错字（不是空白，是错字），那就说明传输编码不对——到时再定是改 SecureCRT 的文件名编码还是别的办法。这一步只解决字体问题。
+3. 触屏已于 2026-12-10 14:55 恢复正常（用户判断可能是排线松动），evtest 与 nespad 都能实时反应触摸/按键状态——v2.16 的下滑退出板测现在就可以做了，不用等新 NS2009 芯片（已下单的那颗当备件）。
+
+## v2.16 新增（FCEUX 整合替代 InfoNES，2026-12-10）
+
+### 1. 背景（用户 2026-12-04 定、2026-12-09 板测验证）
+
+InfoNES 核心是上世纪 90 年代的代码，mapper 支持不全、PPU 时序不准，部分游戏画面错误；换核心才能修。FCEUX 2.6.6 是最后一个带独立 SDL 前端的版本，mapper 覆盖与精度远超 InfoNES；fbdev 补丁让它直接画 `/dev/fb0`（SDL 只负责输入）。r4 已在板上实测：游戏画面出、按键能控制游戏（r4 修的是 FCEUX 自身的 bug：无 GTK 构建里 `FCEUD_UpdateInput()` 在运行中一次都没被调用，核心每帧读的 `JSreturn` 永远是 0；r4 在 `FCEUD_Update()` 末尾恢复了每帧轮询）。音频已搁置（2026-12-09 用户决定），所以整合用无音频的 r4，不用 r5。
+
+### 2. 改动（只动 `src/nes.{h,c}` + `src/common.h` + `src/ui_toast.c` 一行注释 + 版本号）
+
+- `launch_nes()` 改 exec `/usr/bin/fceux`（argv `"fceux" + ROM 路径`），子进程 exec 前 `setenv("SDL_VIDEODRIVER", "evdev", 1)`。**不设 `SDL_EVDEV_DEVICES`**：nespad 的 uinput 节点号每次启动都变（event3、event6……），硬编码必错；单机测试已验证自动扫描能自己找到手柄键盘。
+- 进游戏前起 nespad：`nes_start_pad()` fork/exec `/usr/bin/nespad`，**不带任何参数**（生产形态：默认 500ms 闪灯，不要 `-v`）。出游戏后 `nes_stop_pad()` 停掉它：SIGTERM，等 1 秒，还在则 SIGKILL——与下滑退出的杀游戏模式完全一致（抽成共用的 `nes_kill_child()`，下滑退出那处原来内联的循环也改调它）。
+- 手柄就绪等待：SDL 只在 `SDL_Init` 时扫描一次输入设备，fceux 起早了会整局没按键（r2 单机测试吃过的亏）。`nes_wait_for_pad()` 在起 nespad 后等它的 uinput 键盘以新 `/dev/input/event*` 节点出现（50ms 一探，最多 1 秒）；超时也不拦游戏（直接起，记一行日志）。
+- uinput 模块：nespad 要 `/dev/uinput`，而 `uinput.ko` 重启后会丢。`nes_ensure_uinput()` 在进游戏前检查：设备在就直接用；不在就试 `insmod /ko_path/uinput.ko`，成功后再验一次设备；**模块找不到也不拒绝启动游戏**（只记日志，手柄不能用而已，下滑退出仍可用）。
+- 不动的：下滑退出状态机（v2.2，`nes_swipe_exit_fd` 只把杀子进程抽成共用函数，判定逻辑一字不动）、ROM 扫描（`ui_nes.c`）、`mode_sm.c`/`wifi.c` 切换代码。`APP_VERSION` → `"v2.16"`。
+- 旧的 `INFONES_PATH`（`/usr/create_by_E/InfoNES`）已删；新路径 `FCEUX_PATH`（`/usr/bin/fceux`）、`NESPAD_PATH`（`/usr/bin/nespad`）、`UINPUT_DEV`（`/dev/uinput`）、`UINPUT_KO_PATH`（`/ko_path/uinput.ko`）都在 `common.h`。
+
+### 3. 未确认点（板测时核对，见第 5 节）
+
+- **uinput.ko 的板上真实路径未确认**。任务只让先试 `/ko_path/uinput.ko`（cfg80211/r8723bs 住的地方）。用户 2026-12-09 在 VM 上编出模块并 insmod 成功，但没说拷到板上哪个目录了。如果 `/ko_path/uinput.ko` 不存在，日志会明写 `uinput module not found at /ko_path/uinput.ko`，游戏照常启动、手柄不能用；到时按日志里的实际路径改 `UINPUT_KO_PATH` 重新编（改一行 `#define` 即可）。也可以考虑把 insmod 写进启动脚本（S99clockui）做成开机自动加载，省得每次进游戏都补——等板测确认路径后再定。
+- **触屏下滑退出暂时无法板测**。NS2009 被 4.3V 过压打伤（2026-12-10 判别：V3s 的 I2C 是好的，坏的就是 NS2009），新芯片已下单、过几天才到。下滑退出逻辑本身一字没动，主机测试也过了；等新芯片换好后再按第 5 节第 3 条实测。
+
+### 4. 宿主机测试（新增 `test/test_nes_launch.c`，已在 `test/run_asan.sh` 登记）
+
+21 项，全部内容：(a) uinput 设备在 → ensure 返回 1、不发 insmod；(b) 设备缺 + .ko 在 → 恰好一次 `insmod <ko>`（命令字符串逐字核对），设备仍缺时返回 0；(c) 设备缺 + .ko 缺 → 不发 insmod、返回 0；(d) 完整启动：假 fceux 收到 ROM 路径（$1）且恰好一个参数，子进程环境里 `SDL_VIDEODRIVER=evdev`，假 nespad 收到 0 个参数（无 `-v`），手柄就绪等待在事件节点出现后提前返回（<800ms，没等满 1 秒超时），出游戏后 nespad 收到 SIGTERM 且被 reap（`kill(pid,0)` 报 ESRCH，无僵尸）；(e) fceux 不存在 → 立即返回、nespad 一次都没起；(f) nespad 不存在 → 游戏照常启动；(g) kill helper：已死/非法 pid 立即返回、活的 sleeper 被 SIGTERM 后 900ms 内死透并被 reap。假 fceux/nespad 是 shell 脚本（env 覆盖 `NES_TEST_FCEUX_PATH` / `NES_TEST_NESPAD_PATH` / `NES_TEST_UINPUT_DEV` / `NES_TEST_UINPUT_KO` / `NES_TEST_INPUT_DIR` / `NES_TEST_PAD_WAIT_MS`），insmod 经 `nes_set_shell` 注入的 recorder 观测（mode_sm 同款做法）。注：#! 脚本里看不到 execl 的 argv[0]——实测 `execl("fceux", rom)` 进脚本后 `$@` 只有 `"<rom>"`（nargs 1），argv[0] 被脚本路径顶掉了；所以 fceux 的断言是 ROM 路径 + nargs 1，不是字面 "fceux"。
+
+全套 `test/run_asan.sh`：**1625 PASS，0 FAIL**（v2.15 日志 1604 + 本版新增 21；计数以日志 `^FAIL` 行数为准，不看脚本退出码；日志 `~/workspace/build/v216_asan_full.log`）。
+
+## v2.16 板上核对清单（新增）
+
+1. 安装：**只换 `v3s_clock_ui`**（→ `/usr/bin/`，重启应用）。`wallpaper_server` / `index.html` / 预置图与 v2.15 一字不差，不用换。另需板上已有：FCEUX r4 的 `/usr/bin/fceux`（`fceux_fbdev_v3s_r4.zip`，已装）、nespad v2.2 的 `/usr/bin/nespad`（`v3s_nespad_v2_2.zip`，方向映射已修正为上左下右）、`uinput.ko`（见第 3 条核对路径）。
+2. 进“Nes游戏”点一个 ROM：串口应依次出现 `uinput device ... present`（或 insmod 行）、`nespad started`、`pad device appeared after ...ms`、fceux 启动行；游戏画面出，方向/AB/Start/Select 都能控制游戏（nespad v2.2 方向验证：KEY2→左、KEY3→下）。
+3. 下滑退出：屏幕顶部向下滑动，游戏退出、回游戏列表，串口有 `swipe top-down detected, game killed` + `stopping nespad`；退出后 nespad 进程不在了（`ps | grep nespad` 为空），再进游戏手柄仍可用。**本条等 NS2009 新芯片换好、触屏恢复后再测**（见第 3 条）。
+4. uinput 路径核对：`ls /ko_path/uinput.ko`——在就不用管；不在就把真实路径告诉我（或直接把模块拷到 `/ko_path/uinput.ko`），日志里的 `uinput module not found` 行会确认。
+5. 断电重启后再进游戏：手柄仍可用（insmod 补加载生效）；若提示模块找不到，按第 4 条处理。
+6. 设备详情屏程序版本应显示 **v2.16**。
+7. 回归：其它屏与 AI 对话、天气、壁纸、网络都不变；网络切换仍按 v2.0.3 回退（本版没动）。
+
+## v2.15 新增（NTP 更新间隔 + 定期同步，2026-12-07）
+
+### 1. 板上现象（用户 2026-12-07，v2.14）
+
+早上发现时钟秒数比实际快走了几秒，怀疑 NTP 没进行间隔修正。
+
+### 2. 核实结论
+
+v2.14 的 NTP 只有三个一次性触发点，全是一次性的，没有任何间隔/定时调用：开机状态机一次（`wifi.c` 的 `WIFI_SM_NTP`）、WiFi 连上时 `g_wifi_ok` 0→1 一次（`ui_poll.c:92` 的 `ntp_try_once_async()`）、时间设置页手动“强制 NTP 同步”按钮一次（`ui_clock.c:121`）。`ntp_try_once_async()` 本身只是一次性 guarded 启动，不排任何后续任务。板无 RTC，对准后时钟靠内核自由走，整夜攒下几秒误差。2026-11-30 定的“联网每 30 分钟同步”只落了连上那一下，间隔那半截从未实现。
+
+### 3. 改动
+
+- 时间设置屏（`scr_clock`，`ui_clock.c`）在“强制 NTP 同步”按钮下方加“NTP 更新间隔”下拉框：选项关闭/15分钟/30分钟/1小时/2小时，默认 30 分钟；写法照壁纸页 `wp_auto_dd`（`FONT_CJK` 本体+列表都要设；`y=348` 不在顶部滑动条带内，不加 `EVENT_BUBBLE`；LVGL 列表空间不足时自动向上展开）；选中后保存并立即重置计时（`g_ntp_last = now`，下次自动同步顺延一整个间隔），状态写进已有的 `g_ntp_label`。
+- 持久化：新建 `/data/ntp.conf`（一行 `interval_min=N`），`net.c` 的 `ntp_config_load/save` 照 `wallpaper.c` 的 `wp_config_load/save` 写；只接受 0/15/30/60/120，文件缺失保持默认 30，非法数值回落到 30；`build_clock()` 开头加载一次。
+- 定期同步：在 `ui_poll_cb` 每 tick 都跑的公共段（v2.14 壁纸自动更新判断之后、屏幕分发之前）加判断：间隔 > 0 且未在同步中（`g_ntp_running == 0`）且 `now - g_ntp_last >= 间隔*60` → 在线检查（先读缓存 `g_wifi_ok`，为 0 再探一次 `wifi_live_connected()`）→ 在线则打时间戳、记日志 `"ntp: periodic sync (interval %dm)"`（与连上那次的 `"ntp: auto sync on connect"` 区分开）、`ntp_try_once_async()`；离线同样打时间戳、下个间隔再试（与壁纸离线重试一致）。
+- 计时联动（与天气自动刷新同款语义）：手动“强制 NTP 同步”按钮和连上自动同步触发时也打 `g_ntp_last = now`；`g_ntp_last` 初始为 0，从未同步过时第一次在线 tick 即触发一次（补开机状态机之后可能错过的那次）。同步线程本来就不设 `g_worker_busy`（不动）；`mode_sm.c`/`wifi.c` 切换代码、壁纸自动更新、天气自动刷新一律不动。
+
+### 4. 宿主机测试（新增 `test/test_ntp_auto.c`，已在 `test/run_asan.sh` 登记）
+
+37 项，全部内容：(a) prime：0→1 跃变打时间戳、记连上同步行；(b) 到期+在线+空闲：触发——定期日志行+1（带 30m 间隔字样）、`g_ntp_last` 打到现在、NTP 尝试真启动（`ntp: trying` 计数增长）；(c) 间隔内（10 分钟前）：不触发，`g_ntp_last` 不变、无新尝试；(d) 离线：不触发、无尝试，但 `g_ntp_last` 被推到现在（下个间隔再试），`g_wifi_ok` 保持 0；(e) 间隔=0：不触发，`g_ntp_last` 不变；(f) 手动按钮：打时间戳、标签“正在同步 NTP ...”，紧接着的一次 poll 不触发定期同步；(g) 连上跃变：连上日志行+1、`g_ntp_last` 打时间戳、定期行不增加；(h) 下拉框改选项：初始选中 30 分钟，选关闭→值 0、打时间戳、配置文件 `interval_min=0`、标签“已关闭”，选回 30 分钟→值 30、配置文件 `interval_min=30`；(i) 配置往返：`interval_min=15` 接受、`interval_min=999` 回落 30、保存写回 `interval_min=30`。fake `wpa_cli`/`ip`（state 文件驱动，test_wifi_gate.c 同款）+ fake shell（`mode_sm_set_shell`，STA server 确保直接返回）+ fake /data；NTP 线程跑真实 DNS（硬编码 114.114.114.114:53，沙箱内快速失败，与 test_ntp_on_connect 同款）。
+
+全套 `test/run_asan.sh`：**1604 PASS，0 FAIL**（v2.14 日志 1567 + 本版新增 37；计数以日志 `^FAIL` 行数为准，不看脚本退出码；日志 `~/workspace/build/v215_asan_full.log`）。
+
+## v2.15 板上核对清单（新增）
+
+1. 间隔设 30 分钟停首页，`/tmp/clockui.log` 里应周期性出现定期同步行（`ntp: periodic sync (interval 30m)`），时钟过夜不再快几秒。
+2. 间隔改关闭后停同步。
+3. 手动点一次同步后下次自动同步顺延 30 分钟。
+4. 断网时不触发、联网后恢复。
+5. 设备详情屏程序版本应显示 **v2.15**（v2.14 漏改版本号的坑本版已修）。
+6. 安装：**只换 `v3s_clock_ui`**（→ `/usr/bin/`，重启应用）。`wallpaper_server` / `index.html` / 预置图与 v2.14 一字不差，不用换。
 
 ## v2.14 新增（壁纸网络自动更新后台触发，2026-12-06）
 

@@ -9,8 +9,8 @@
  *             test/run_asan.sh on 127.0.0.1:18765): 4 rounds of send,
  *             history must keep only the last 3 rounds (round1 gone).
  * Both modes check, before any send:
- *   - the menu has 10 cards in the right order (angle i*36+54 deg,
- *     the v2.12 initial rotation; item 6 still sits exactly on top)
+ *   - the menu has 11 cards in the right order (angle i*360/11+74 deg,
+ *     the v2.17 initial rotation; item 6 still sits on top)
  *   - the centre disk shows AI 对话 (item 6 sits exactly on top)
  *   - tapping the AI 对话 card loads the chat screen
  *   - the chat screen has the standard top bar (title AI 对话) and a
@@ -59,8 +59,8 @@ static void press(int x, int y) { stage_pt.x = x; stage_pt.y = y; stage_state = 
 static void release(void) { stage_state = LV_INDEV_STATE_REL; pump(8); }
 static void tap(int x, int y) { press(x, y); release(); pump(10); }
 
-static const char *menu_names[10] = {
-    "网络设置", "壁纸设置", "系统说明", "Nes游戏", "设备详情", "时间设置", "AI 对话", "天气", "益智游戏", "返回首页",
+static const char *menu_names[11] = {
+    "网络设置", "壁纸设置", "系统说明", "Nes游戏", "设备详情", "时间设置", "AI 对话", "天气", "益智游戏", "音频设置", "返回首页",
 };
 
 /* centre of card i, found by its label text (child order changes:
@@ -170,24 +170,24 @@ int main(int argc, char **argv)
     lv_scr_load(scr_menu);
     pump(10);
 
-    /* --- menu: 10 cards in the right order (angle i*36+54 at the
-     * initial +54 deg rotation) --- */
+    /* --- menu: 11 cards in the right order (angle i*360/11+74 at the
+     * initial +74 deg rotation) --- */
     int order_ok = 1;
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < 11; i++) {
         int x, y; card_centre(i, &x, &y);
         if (x < 0) { printf("  card %d (%s) not found\n", i, menu_names[i]); order_ok = 0; continue; }
         double ang = atan2((double)(y - 258), (double)(x - 400)) * 180.0 / 3.14159265;
         if (ang < 0) ang += 360.0;
-        double want = i * 36.0 + 54.0, d = ang - want;
+        double want = i * 360.0 / 11.0 + 74.0, d = ang - want;
         if (d > 180) d -= 360; if (d < -180) d += 360;
         if (d < -2 || d > 2) {
             printf("  card %d (%s) at angle %.1f, want %.1f\n", i, menu_names[i], ang, want);
             order_ok = 0;
         }
     }
-    CHECK(order_ok, "menu has 10 cards in order (网络设置..AI 对话..天气..益智游戏..返回首页, 36 deg apart)");
+    CHECK(order_ok, "menu has 11 cards in order (网络设置..AI 对话..天气..益智游戏..音频设置..返回首页, 360/11 deg apart)");
 
-    /* --- centre disk shows AI 对话 (item 6 exactly on top: 6*36+54 = 270) --- */
+    /* --- centre disk shows AI 对话 (item 6 on top: 6*360/11+74 = 270.36) --- */
     lv_obj_t *centre = NULL;
     for (uint32_t k = 0; k < lv_obj_get_child_cnt(scr_menu); k++) {
         lv_obj_t *c = lv_obj_get_child(scr_menu, k);

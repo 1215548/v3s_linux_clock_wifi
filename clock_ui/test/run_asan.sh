@@ -66,6 +66,27 @@
 # triggers, within-interval / offline / source=local / interval=off do
 # not, offline pushes the timer to now, due on scr_wp still triggers;
 # fake wpa_cli/ip/curl via a state file + fake shell, fake /data).
+# v2.15: also runs test_ntp_auto (NTP periodic sync by the interval set
+# on the time-settings screen: due+online+idle triggers, within-interval
+# / offline / interval=off do not, offline pushes the timer to now,
+# manual button + connect sync stamp the timer (next auto sync deferred),
+# dropdown change saves + stamps + updates the label, config load/save
+# round-trip with fallback to 30; fake wpa_cli/ip via a state file +
+# fake shell, fake /data; the real NTP thread's DNS fails fast).
+# v2.16: also runs test_nes_launch (FCEUX integration: fake fceux
+# records argv + SDL_VIDEODRIVER=evdev, fake nespad records argv and
+# traps SIGTERM, fake shell observes the insmod command; uinput
+# present / missing+ko / missing+no-ko, full launch incl. pad-ready
+# wait + SIGTERM + reap, fceux missing, nespad missing, kill helpers).
+# v2.16.1: also runs test_nes_list_font (NES game-list buttons must
+# use FONT_CJK: fake ROM dir with one ASCII .nes, one Chinese-named
+# .nes and one non-.nes file; exactly 2 buttons, every label font is
+# FONT_CJK, both names present as label text).
+# v2.16.2: also runs test_nes_list_subdir (NES game list scans ROM_DIR
+# recursively + case-insensitive true-suffix ".nes": subfolder .NES
+# listed with relative-path label, top-level .nes still listed,
+# "x.nes.bak" not listed, FONT_CJK kept, click launches the path
+# with the subdirectory; fake fceux records argv).
 # v2.4: test_toast_screens now expects the MOVED back button (a swipe
 # starting on it must NOT open the toast; taps use the bottom-right
 # centre 727,454), test_topbar expects the button at (662,434), and
@@ -120,6 +141,24 @@
 # +54 deg initial rotation) and the three new games screens. The ASan
 # loop below also compiles src/games.c (it matches neither src/ui_*.c
 # nor the old explicit list -- without it the link fails on gm_*/sd_*).
+# v2.17: also runs test_audio_config (/data/audio.conf parse/save/
+# clamp, the shared contract with FCEUX r10). test_ring /
+# test_chat_menu / test_font_menu are updated for the 11-item ring
+# (360/11 deg spacing, +74 deg initial rotation) and test_toast_screens
+# gains the 音频设置 screen. -lasound rides along in CURL_LIB (every
+# host link compiles src/*.c, which now includes audio_mixer.c).
+# v2.18: also runs test_audio_rec_mp3 (recorder WAV math / scan /
+# prune / naming + MP3 header scan / minimp3 decode of crafted
+# frames). test_toast_screens gains the 咪头测试 + MP3播放 screens.
+# The ASan loop also compiles src/audio_rec.c + src/audio_mp3.c (they
+# match neither src/ui_*.c nor the old explicit list).
+# v2.19: test_audio_config gains game_audio parse/save cases;
+# test_audio_rec_mp3 gains shuffle-order + light-count cases.
+# v2.20: FAAD2 (src/vendor/faad2, AAC decode) is precompiled once
+# into /tmp/clock_faad_objs and linked into every host binary
+# (they all compile src/*.c, which now references NeAACDec via
+# audio_mp3.c). test_audio_rec_mp3 gains M4A demux / FAAD2 decode
+# smoke / seek-offset cases on the real AAC fixture.
 # explicit list -- without them the link fails on wx_has_data).
 set -e
 cd "$(dirname "$0")/.."
@@ -132,33 +171,45 @@ CURL_INC="-I$HOME/workspace/build/v3s_curl/src/curl-8.11.1/include"
 # v2.11.1: -lz rides along here so EVERY host link below (they all
 # compile src/*.c, which includes weather.c) resolves the gunzip in
 # wx_http_get. The ARM Makefile links the 8.3-built prefix libz.a.
-CURL_LIB="/usr/lib/x86_64-linux-gnu/libcurl.so.4 -lz"
+# v2.17: -lasound rides along the same way (src/*.c now includes
+# audio_mixer.c, which calls the ALSA mixer API; HOST links the system
+# libasound.so, ARM links the 8.3-built prefix libasound.a).
+CURL_LIB="/usr/lib/x86_64-linux-gnu/libcurl.so.4 -lz -lasound"
 CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -I. -Isrc -Ilvgl -Ilv_drivers $CURL_INC"
+# v2.20: precompile vendored FAAD2 once (38 files); every link
+# below appends $FAAD_OBJS. Non-ASan objects in the ASan binary
+# are fine (no checks inside FAAD2, symbols resolve).
+mkdir -p /tmp/clock_faad_objs
+rm -f /tmp/clock_faad_objs/*.o
+for f in src/vendor/faad2/*.c; do
+  gcc -O1 -g -Isrc/vendor/faad2 -DHAVE_STDINT_H=1 -DHAVE_STRING_H=1 -DPACKAGE_VERSION='"2.11.4"' -c "$f" -o "/tmp/clock_faad_objs/$(basename $f .c).o"
+done
+FAAD_OBJS="/tmp/clock_faad_objs/*.o"
 gcc $CFLAGS -Dmain=clock_app_main -c src/main.c -o /tmp/clock_asan_objs/main.o
-for f in src/common.c src/dbg.c src/wifi.c src/mode_sm.c src/net.c src/wallpaper.c src/nes.c src/screenshot.c src/touch_cal.c src/chat.c src/pinyin.c src/pinyin_data.c src/weather.c src/jsmn_impl.c src/games.c src/ui_*.c; do
+for f in src/common.c src/dbg.c src/wifi.c src/mode_sm.c src/net.c src/wallpaper.c src/nes.c src/screenshot.c src/touch_cal.c src/chat.c src/pinyin.c src/pinyin_data.c src/weather.c src/jsmn_impl.c src/games.c src/audio_config.c src/audio_mixer.c src/audio_rec.c src/audio_mp3.c src/audio_m4a.c src/ui_*.c; do
   gcc $CFLAGS -c "$f" -o "/tmp/clock_asan_objs/$(basename $f .c).o"
 done
 for f in $(find lvgl/src -name '*.c') lv_font_gb2312_16.c lv_font_gb2312_28.c; do
   gcc $CFLAGS -c "$f" -o "/tmp/clock_asan_objs/$(echo $f | tr '/' '_').o"
 done
 gcc $CFLAGS -c test/test_main.c -o /tmp/clock_asan_objs/test_main.o
-gcc -fsanitize=address,undefined /tmp/clock_asan_objs/*.o -o /tmp/clock_asan $CURL_LIB -lpthread -lm
+gcc -fsanitize=address,undefined /tmp/clock_asan_objs/*.o $FAAD_OBJS -o /tmp/clock_asan $CURL_LIB -lpthread -lm
 echo "built /tmp/clock_asan, running ${SECS}s (no saved wifi on host -> connect fails -> auto-jump to scr_time)..."
 timeout $((SECS + 15)) /tmp/clock_asan "$SECS" 2>&1 | grep -v "^\[stub\]" | tail -25
 echo "ASan run exit: ${PIPESTATUS[0]}"
 
 echo "--- v2.0.4 mode-switch test (test_mode_sm.c: soft switch + fallback) ---"
 rm -f /tmp/test_mode_sm
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_mode_sm.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_mode_sm 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_mode_sm.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_mode_sm 2>/dev/null
 /tmp/test_mode_sm 2>/dev/null | grep -v "glyph dsc"
 echo "--- v2.0 ring menu test (test_ring.c) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_ring.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_ring 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_ring.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_ring 2>/dev/null
 /tmp/test_ring 2>/dev/null | grep -v "glyph dsc"
 echo "--- v1.9 topbar hit-test (test_topbar.c) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_topbar.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_topbar 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_topbar.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_topbar 2>/dev/null
 /tmp/test_topbar
 echo "--- v1.9 screenshot BMP/PPM test (fake /dev/fb0) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_screenshot.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_shot 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_screenshot.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_shot 2>/dev/null
 gcc -O1 -shared -fPIC test/fb_shim.c -o /tmp/fb_shim.so -ldl
 python3 -c "
 w,h=800,480
@@ -182,28 +233,31 @@ for (x, y) in [(0,0),(799,0),(0,479),(799,479),(100,200),(400,300)]:
 print('screenshot BMP/PPM: all pixel checks passed')
 "
 echo "--- v2.0.3 repaint test (test_repaint.c) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_repaint.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_repaint 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_repaint.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_repaint 2>/dev/null
 /tmp/test_repaint 2>/dev/null | grep -v "glyph dsc" | grep -v "flush rect"
 echo "--- v2.0.3 wifi gate test (test_wifi_gate.c) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_wifi_gate.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_wifi_gate 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_wifi_gate.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_wifi_gate 2>/dev/null
 /tmp/test_wifi_gate 2>/dev/null | grep -v "glyph dsc"
 rm -rf /data/wallpaper   # the gate test's download thread mkdirs it on the host; tidy up
 echo "--- v2.0.3 DHCP lease-watch test (test_dhcp_watch.c) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_dhcp_watch.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_dhcp_watch 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_dhcp_watch.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_dhcp_watch 2>/dev/null
 /tmp/test_dhcp_watch 2>/dev/null | grep -v "glyph dsc"
 echo "--- v2.0.3 screenshot-cap test (test_shot_cap.c, fake /data) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_shot_cap.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_shot_cap 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_shot_cap.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_shot_cap 2>/dev/null
 unshare -rm sh -c 'mkdir -p /data/screenshots && mount -t tmpfs tmpfs /data && mkdir -p /data/screenshots && for i in $(seq -w 0 24); do touch /data/screenshots/screenshot_20261201_0000${i}.bmp /data/screenshots/screenshot_20261201_0000${i}.ppm; done && /tmp/test_shot_cap'
 echo "--- v2.0.3 dhcp_server test (test_dhcp_server.sh, LD_PRELOAD harness) ---"
 bash test/test_dhcp_server.sh 2>&1 | grep -E "^(PASS|FAIL|DHCP SERVER|---)"
 echo "--- v2.0.4 web-upload auto-adopt test (test_wp_adopt.c, fake /data) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_wp_adopt.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_wp_adopt 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_wp_adopt.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_wp_adopt 2>/dev/null
 unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && /tmp/test_wp_adopt' 2>/dev/null | grep -v "glyph dsc"
 echo "--- v2.14 wallpaper network auto-update test (test_wp_auto.c, fake /data) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_wp_auto.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_wp_auto 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_wp_auto.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_wp_auto 2>/dev/null
 unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && /tmp/test_wp_auto' 2>/dev/null | grep -v "glyph dsc"
+echo "--- v2.15 NTP periodic sync test (test_ntp_auto.c, fake /data) ---"
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_ntp_auto.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_ntp_auto 2>/dev/null
+unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && /tmp/test_ntp_auto' 2>/dev/null | grep -v "glyph dsc"
 echo "--- v2.0.5 wallpaper preview scaling test (test_wp_preview.c, fake /data) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_wp_preview.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_wp_preview 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_wp_preview.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_wp_preview 2>/dev/null
 unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && mkdir -p /data/wallpaper && python3 -c "from PIL import Image; Image.new(\"RGB\", (800, 480), (200, 30, 40)).save(\"/data/wallpaper/gen.jpg\")" && /tmp/test_wp_preview' 2>/dev/null | grep -v "glyph dsc"
 python3 -c "
 from PIL import Image
@@ -217,55 +271,69 @@ im.save('/tmp/wp_preview_out.png')
 print('preview PNG: size + pixel probes passed (red left, blue right, blend at boundary)')
 "
 echo "--- v2.0.7 wallpaper A/B/C/F stores test (test_wp_store.c, fake /data) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_wp_store.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_wp_store 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_wp_store.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_wp_store 2>/dev/null
 unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && mkdir -p /data/wallpaper && python3 -c "from PIL import Image; Image.new(\"RGB\", (800, 480), (200, 30, 40)).save(\"/data/wallpaper/gen.jpg\"); Image.new(\"RGB\", (800, 480), (20, 200, 90)).save(\"/data/wallpaper/gen2.jpg\")" && /tmp/test_wp_store' 2>/dev/null | grep -v "glyph dsc"
 echo "--- v2.1 global toast test (test_toast.c, fake /data) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_toast.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_toast 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_toast.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_toast 2>/dev/null
 unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && /tmp/test_toast' 2>/dev/null | grep -v "glyph dsc"
 echo "--- v2.2 toast on the six sub-screens (test_toast_screens.c, fake /data) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_toast_screens.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_toast_screens 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_toast_screens.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_toast_screens 2>/dev/null
 unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && /tmp/test_toast_screens' 2>/dev/null | grep -v "glyph dsc"
 echo "--- v2.1 home screen test (test_home.c) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_home.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_home 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_home.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_home 2>/dev/null
 /tmp/test_home 2>/dev/null | grep -v "glyph dsc"
 echo "--- v2.1 conn auto-jump test (test_conn_jump.c) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_conn_jump.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_conn_jump 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_conn_jump.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_conn_jump 2>/dev/null
 /tmp/test_conn_jump 2>/dev/null | grep -v "glyph dsc"
 echo "--- v2.1 BMP screenshot test (test_bmp.c, fake /data) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_bmp.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_bmp 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_bmp.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_bmp 2>/dev/null
 unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && /tmp/test_bmp' 2>/dev/null | grep -v "glyph dsc"
 echo "--- v2.1 clock calendar + AP manual-URL test (test_clock_ap.c) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_clock_ap.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_clock_ap 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_clock_ap.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_clock_ap 2>/dev/null
 /tmp/test_clock_ap 2>/dev/null | grep -v "glyph dsc"
 echo "--- v2.2 time-settings sync test (test_clock_sync.c + fake_time.so, fake /data) ---"
 gcc -O1 -shared -fPIC test/fake_time.c -o /tmp/fake_time.so 2>/dev/null
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_clock_sync.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_clock_sync 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_clock_sync.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_clock_sync 2>/dev/null
 unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && TZ=UTC FAKE_TIME_EPOCH=1796126400 LD_PRELOAD=/tmp/fake_time.so /tmp/test_clock_sync' 2>/dev/null | grep -v "glyph dsc"
 echo "--- v2.2 NES exit swipe test (test_nes_swipe.c) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_nes_swipe.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_nes_swipe 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_nes_swipe.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_nes_swipe 2>/dev/null
 timeout 90 /tmp/test_nes_swipe 2>/dev/null | grep -v "glyph dsc"
+echo "--- v2.16 FCEUX launch test (test_nes_launch.c, fake fceux/nespad + fake shell) ---"
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_nes_launch.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_nes_launch 2>/dev/null
+timeout 60 /tmp/test_nes_launch 2>/dev/null | grep -v "glyph dsc"
+echo "--- v2.16.1 NES list font test (test_nes_list_font.c, fake ROM dir incl. Chinese name) ---"
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_nes_list_font.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_nes_list_font 2>/dev/null
+timeout 60 /tmp/test_nes_list_font 2>/dev/null | grep -v "glyph dsc"
+# v2.16.2: also runs test_nes_list_subdir (NES game list scans ROM_DIR
+# recursively + case-insensitive true-suffix ".nes" match: a .NES file
+# in a subfolder is listed with its relative-path label, a top-level
+# .nes still is, "x.nes.bak" is not, every label keeps FONT_CJK, and
+# clicking the subfolder button launches the path with the subdir).
+echo "--- v2.16.2 NES list recursive scan test (test_nes_list_subdir.c, fake ROM dir + fake fceux) ---"
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_nes_list_subdir.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_nes_list_subdir 2>/dev/null
+timeout 60 /tmp/test_nes_list_subdir 2>/dev/null | grep -v "glyph dsc"
 echo "--- v2.3 landscape/portrait test (test_orient.c, fake /data) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_orient.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_orient 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_orient.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_orient 2>/dev/null
 unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && mkdir -p /data/wallpaper && python3 -c "from PIL import Image; Image.new(\"RGB\", (800, 480), (20, 200, 90)).save(\"/data/wallpaper/gen_h.jpg\"); Image.new(\"RGB\", (480, 800), (20, 200, 90)).save(\"/data/wallpaper/gen_v.jpg\")" && /tmp/test_orient' 2>/dev/null | grep -v "glyph dsc"
 echo "--- v2.4 back-button geometry audit (test_backbtn.c) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_backbtn.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_backbtn 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_backbtn.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_backbtn 2>/dev/null
 unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && /tmp/test_backbtn' 2>/dev/null | grep -v "glyph dsc"
 echo "--- v2.5 NTP auto-sync on connect test (test_ntp_on_connect.c + fake_time.so, fake /data) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_ntp_on_connect.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_ntp_on_connect 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_ntp_on_connect.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_ntp_on_connect 2>/dev/null
 unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && TZ=UTC FAKE_TIME_EPOCH=1000000000 LD_PRELOAD=/tmp/fake_time.so /tmp/test_ntp_on_connect' 2>/dev/null | grep -v "glyph dsc"
 echo "--- v2.13 STA upload + IP hint test (test_sta_upload.c, fake shell + fake getifaddrs, fake /data) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_sta_upload.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_sta_upload 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_sta_upload.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_sta_upload 2>/dev/null
 unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && TZ=UTC FAKE_TIME_EPOCH=1796126400 LD_PRELOAD=/tmp/fake_time.so /tmp/test_sta_upload' 2>/dev/null | grep -v "glyph dsc"
 echo "--- v2.6 menu centre-disk font test (test_font_menu.c) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_font_menu.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_font_menu 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_font_menu.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_font_menu 2>/dev/null
 unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && /tmp/test_font_menu' 2>/dev/null | grep -v "glyph dsc"
 echo "--- v2.8 16px font + chat-screen fonts test (test_font16.c) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_font16.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_font16 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_font16.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_font16 2>/dev/null
 unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && /tmp/test_font16' 2>/dev/null | grep -v "glyph dsc"
 echo "--- v2.2 web upload page test (test_page.js, node DOM-stub harness) ---"
 node test/test_page.js 2>/dev/null
 echo "--- v2.7 AI 对话 menu + chat screen test (test_chat_menu.c, mock server) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_chat_menu.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_chat_menu 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_chat_menu.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_chat_menu 2>/dev/null
 # nokey run: no key anywhere (env stripped, fake /data so no chat.conf)
 unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && env -u CHAT_API_KEY -u CHAT_BASE_URL /tmp/test_chat_menu nokey' 2>/dev/null | grep -v "glyph dsc"
 # mock run: mock server on 127.0.0.1:18765 (v3s_chat tree); the request
@@ -285,7 +353,7 @@ assert all(m.get('content') != 'round1' for m in req['messages']), 'round1 leake
 print('mock request body: model + system + last-3-rounds messages OK (round1 absent)')
 " || echo "mock request-body check FAILED (see above)"
 echo "--- v2.8 chat config reload test (test_chat_reload.c, mock server) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_chat_reload.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_chat_reload 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_chat_reload.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_chat_reload 2>/dev/null
 # own mock server + scratch dir (separate from the chat_menu mock run
 # above, so its request body cannot disturb that check). No key in env
 # or /data: the key may only come from ./chat.conf, written mid-test.
@@ -295,21 +363,21 @@ sleep 1
 unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && env -u CHAT_API_KEY -u CHAT_BASE_URL /tmp/test_chat_reload' 2>/dev/null | grep -v "glyph dsc"
 kill "$(cat ~/workspace/build/v2_8_scratch/mock/pid)" 2>/dev/null || true
 echo "--- v2.9 pinyin lookup test (test_pinyin.c) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_pinyin.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_pinyin 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_pinyin.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_pinyin 2>/dev/null
 /tmp/test_pinyin 2>/dev/null | grep -v "glyph dsc"
 echo "--- v2.9 chat layout + IME test (test_chat_ime.c, fake /data) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_chat_ime.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_chat_ime 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_chat_ime.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_chat_ime 2>/dev/null
 unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && /tmp/test_chat_ime' 2>/dev/null | grep -v "glyph dsc"
 echo "--- v2.9 home time/date colour test (test_home_color.c, fake /data) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_home_color.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_home_color 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_home_color.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_home_color 2>/dev/null
 unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && /tmp/test_home_color' 2>/dev/null | grep -v "glyph dsc"
 echo "--- v2.9 network back-button test (test_net_backbtn.c, fake /data) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_net_backbtn.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_net_backbtn 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_net_backbtn.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_net_backbtn 2>/dev/null
 unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && /tmp/test_net_backbtn' 2>/dev/null | grep -v "glyph dsc"
 echo "--- v2.1 clock_ap positive path (fake wlan0 192.168.10.1 in a netns) ---"
 unshare -rnm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && ip link add wlan0 type veth peer name veth1 && ip addr add 192.168.10.1/24 dev wlan0 && ip link set wlan0 up && /tmp/test_clock_ap' 2>/dev/null | grep -v "glyph dsc"
 echo "--- v2.11 weather screen test (test_weather.c, mock QWeather server) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_weather.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_weather 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_weather.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_weather 2>/dev/null
 # nokey run: no key anywhere (env stripped, fake /data so no weather.conf)
 unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && TZ=UTC FAKE_TIME_EPOCH=1796126400 LD_PRELOAD=/tmp/fake_time.so env -u WX_API_KEY -u WX_API_HOST /tmp/test_weather nokey' 2>/dev/null | grep -v "glyph dsc"
 # mock run: mock QWeather server on 127.0.0.1:18766 (own scratch dir and
@@ -374,7 +442,7 @@ unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && mkdir -p /dat
 # relative paths), under unshare tmpfs /data so the save files land
 # in the sandbox.
 echo "--- v2.12 games test (test_games.c) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_games.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_games 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_games.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_games 2>/dev/null
 unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && /tmp/test_games' 2>/dev/null | grep -v "glyph dsc"
 # v2.12.1 games grid pixel test (test_games_grid.c): the real flush
 # callback writes into a 800x480 framebuffer and the test samples grid
@@ -383,6 +451,23 @@ unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && /tmp/test_gam
 # lv_line point arrays + cell border == cell bg); the fix must PASS it.
 # Same compile line as test_games, run from the tree root.
 echo "--- v2.12.1 games grid pixel test (test_games_grid.c) ---"
-gcc -O1 -g -I. -Isrc $CURL_INC test/test_games_grid.c $(ls src/*.c | grep -v main.c) $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_games_grid 2>/dev/null
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_games_grid.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_games_grid 2>/dev/null
 unshare -rm sh -c 'mkdir -p /data && mount -t tmpfs tmpfs /data && /tmp/test_games_grid' 2>/dev/null | grep -v "glyph dsc"
+# v2.17: audio config test (test_audio_config.c): /data/audio.conf
+# parse/save/clamp -- defaults on missing file, vol clamped 0..63,
+# muted/dac_on only 0/1, unknown/malformed lines ignored, save->load
+# round-trip, exact shared-contract format (FCEUX r10 reads it).
+# Pure logic on temp files, no /data needed, run plain.
+echo "--- v2.17 audio config test (test_audio_config.c) ---"
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_audio_config.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_audio_config 2>/dev/null
+/tmp/test_audio_config 2>/dev/null | grep -v "glyph dsc"
+# v2.18: recorder + MP3 test (test_audio_rec_mp3.c): WAV duration
+# math from size, mm:ss, suffix matching, recording scan/prune
+# (max 10, oldest deleted) / naming with _2 collision, MP3 frame
+# header scan on crafted valid frames (128 kbps / 44100 Hz), ID3v2
+# skip, garbage/short rejection, minimp3 decode of the crafted
+# frames, MP3 dir scan. Pure logic on temp dirs, run plain.
+echo "--- v2.18 recorder + MP3 test (test_audio_rec_mp3.c) ---"
+gcc -O1 -g -I. -Isrc $CURL_INC test/test_audio_rec_mp3.c $(ls src/*.c | grep -v main.c) $FAAD_OBJS $(find lvgl/src -name '*.c') lv_drivers/indev/evdev.c lv_font_gb2312_16.c lv_font_gb2312_28.c -lpthread -lm $CURL_LIB -o /tmp/test_audio_rec_mp3 2>/dev/null
+/tmp/test_audio_rec_mp3 2>/dev/null | grep -v "glyph dsc"
 echo "ALL HOST TESTS PASSED"

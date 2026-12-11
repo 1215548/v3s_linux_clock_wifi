@@ -124,3 +124,35 @@ int ntp_try_once_async(void)
     pthread_detach(th);
     return 1;
 }
+
+/* v2.15: tiny config file for the NTP auto-sync interval. Mirrors
+ * wallpaper.c wp_config_load/save (same file shape, same rules):
+ * one line "interval_min=N"; missing file keeps the default (30);
+ * only 0/15/30/60/120 are accepted, any other number falls back to
+ * 30; unrelated lines are ignored. */
+static int ntp_interval_valid(int m)
+{
+    return m == 0 || m == 15 || m == 30 || m == 60 || m == 120;
+}
+
+void ntp_config_load(void)
+{
+    FILE *f = fopen(NTP_CONF, "r");
+    if (!f) return;
+    char line[128];
+    while (fgets(line, sizeof(line), f)) {
+        if (strncmp(line, "interval_min=", 13) == 0) {
+            int m = atoi(line + 13);
+            g_ntp_auto_min = ntp_interval_valid(m) ? m : 30;
+        }
+    }
+    fclose(f);
+}
+
+void ntp_config_save(void)
+{
+    FILE *f = fopen(NTP_CONF, "w");
+    if (!f) return;
+    fprintf(f, "interval_min=%d\n", g_ntp_auto_min);
+    fclose(f);
+}

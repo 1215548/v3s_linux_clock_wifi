@@ -25,7 +25,7 @@
  * The handler is attached to every screen that has no press handler of
  * its own (toast_init); scr_time / scr_menu call it from their own
  * handlers; scr_nes is attached too (the game LIST -- during actual
- * gameplay LVGL does not process input at all, InfoNES owns fb0, so
+ * gameplay LVGL does not process input at all, FCEUX owns fb0, so
  * the list screen is safe).
  *
  * LVGL 8.3 has NO indev event callback (lv_indev_add_event_cb does not
@@ -258,6 +258,51 @@ void toast_show(void)
     lv_obj_clear_flag(g_toast_panel, LV_OBJ_FLAG_HIDDEN);
     g_toast_open = 1;
     toast_tick();   /* fill the lines immediately, not on the next tick */
+}
+
+/* v2.17: transient message toast -- a short centred label on
+ * lv_layer_top(), auto-hidden after 2.5 s. (v2.17 note, now stale:
+ * the 音频设置 buttons were placeholders then; v2.18 replaced them
+ * with real screens, and toast_msg() is now used for status
+ * messages like 录制失败 / 混音器不可用 / 正在录制，请先停止.)
+ * NOTE: toast_show() only opens the quick-settings shade (no text
+ * argument) -- there was no message-toast API before this version, so
+ * toast_msg() is new. Same 2.5 s pattern as the screenshot toast
+ * (screenshot.c: label + lv_timer_create, LVGL 8.3 has no
+ * lv_timer_get_user_data -- user_data is a public field). A second
+ * call while one is showing replaces the text and restarts the timer
+ * (one label, one timer, never stacked). */
+static lv_obj_t *g_toast_msg_label = NULL;
+static lv_timer_t *g_toast_msg_timer = NULL;
+
+static void toast_msg_timer_cb(lv_timer_t *t)
+{
+    (void)t;
+    if (g_toast_msg_label) { lv_obj_del(g_toast_msg_label); g_toast_msg_label = NULL; }
+    g_toast_msg_timer = NULL;
+    lv_timer_del(t);
+}
+
+void toast_msg(const char *msg)
+{
+    if (!msg || !msg[0]) return;
+    if (!lv_disp_get_default()) return;
+    if (!g_toast_msg_label) {
+        g_toast_msg_label = lv_label_create(lv_layer_top());
+        lv_obj_set_style_text_font(g_toast_msg_label, FONT_CJK, 0);
+        lv_obj_set_style_text_color(g_toast_msg_label, lv_color_hex(0xffffff), 0);
+        lv_obj_set_style_bg_color(g_toast_msg_label, lv_color_hex(0x1a2733), 0);
+        lv_obj_set_style_bg_opa(g_toast_msg_label, LV_OPA_COVER, 0);
+        lv_obj_set_style_pad_all(g_toast_msg_label, 10, 0);
+        lv_obj_set_style_radius(g_toast_msg_label, 6, 0);
+        lv_obj_clear_flag(g_toast_msg_label, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(g_toast_msg_label, LV_OBJ_FLAG_SCROLLABLE);
+    }
+    lv_label_set_text(g_toast_msg_label, msg);
+    lv_obj_align(g_toast_msg_label, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_move_foreground(g_toast_msg_label);
+    if (g_toast_msg_timer) lv_timer_del(g_toast_msg_timer);
+    g_toast_msg_timer = lv_timer_create(toast_msg_timer_cb, 2500, NULL);
 }
 
 void toast_hide(void)
@@ -793,7 +838,7 @@ void toast_init(void)
      * toast_gesture_event() from their own handlers. (v2.2: scr_nes
      * is attached too -- the game LIST screen; the old exclusion +
      * show-guard were the reason the toast never opened there.) */
-    lv_obj_t *screens[] = { scr_boot, scr_conn, scr_net, scr_wp, scr_comms, scr_dev, scr_clock, scr_nes, scr_chat, scr_wx, scr_games, scr_gomoku, scr_sudoku };
+    lv_obj_t *screens[] = { scr_boot, scr_conn, scr_net, scr_wp, scr_comms, scr_dev, scr_clock, scr_nes, scr_chat, scr_wx, scr_games, scr_gomoku, scr_sudoku, scr_audio, scr_rec, scr_mp3 };
     for (size_t i = 0; i < sizeof(screens) / sizeof(screens[0]); i++) {
         if (!screens[i]) continue;
         lv_obj_add_event_cb(screens[i], toast_gesture_event, LV_EVENT_PRESSED, NULL);
